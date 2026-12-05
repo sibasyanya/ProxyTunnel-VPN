@@ -168,7 +168,7 @@ fn resolve_resource_file(app: &AppHandle, filename: &str) -> PathBuf {
 }
 
 #[tauri::command]
-pub fn check_admin_privileges() -> bool {
+fn check_admin_privileges() -> bool {
     #[cfg(target_os = "windows")]
     {
         let output = Command::new("net")
@@ -186,7 +186,7 @@ pub fn check_admin_privileges() -> bool {
 }
 
 #[tauri::command]
-pub fn restart_as_admin(app: AppHandle) -> Result<(), String> {
+fn restart_as_admin(app: AppHandle) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         let exe_path = env::current_exe().map_err(|e| e.to_string())?;
@@ -200,7 +200,10 @@ pub fn restart_as_admin(app: AppHandle) -> Result<(), String> {
                 "-WindowStyle",
                 "Hidden",
                 "-Command",
-                &format!("Start-Process -FilePath '{}' -Verb RunAs", exe_str.replace('\'', "''")),
+                &format!(
+                    "Start-Process -FilePath '{}' -Verb RunAs",
+                    exe_str.replace('\'', "''")
+                ),
             ])
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
@@ -301,7 +304,6 @@ pub fn build_singbox_config(proxy: &ProxyConfig, settings: &TunnelSettings) -> V
     }
 
     if proxy.protocol == "http" {
-        // HTTP proxy does not transport raw UDP; reject non-DNS UDP so apps fall back to TCP cleanly
         rules.push(json!({
             "network": "udp",
             "action": "reject"
@@ -403,7 +405,13 @@ fn configure_windows_system_proxy(enable: bool, server: &str) -> Result<(), Stri
         }
 
         let _ = Command::new("netsh")
-            .args(["winhttp", "set", "proxy", server, "bypass-list=\"localhost;127.*;<local>\""])
+            .args([
+                "winhttp",
+                "set",
+                "proxy",
+                server,
+                "bypass-list=\"localhost;127.*;<local>\"",
+            ])
             .creation_flags(CREATE_NO_WINDOW)
             .status();
     } else {
@@ -465,7 +473,6 @@ async fn connect_upstream(
         }
         Ok(stream)
     } else {
-        // SOCKS5 handshake
         let has_auth = proxy
             .username
             .as_ref()
@@ -520,7 +527,6 @@ async fn connect_upstream(
             return Err("SOCKS5-сервер отклонил методы авторизации".to_string());
         }
 
-        // SOCKS5 CONNECT request (domain name)
         let host_bytes = target_host.as_bytes();
         let mut cmd = Vec::with_capacity(7 + host_bytes.len());
         cmd.extend_from_slice(&[0x05, 0x01, 0x00, 0x03, host_bytes.len() as u8]);
@@ -630,7 +636,6 @@ async fn handle_local_bridge_client(
     }
 
     if peek_buf[0] == 0x05 {
-        // Incoming local SOCKS5 client
         let mut header = [0u8; 2];
         if client.read_exact(&mut header).await.is_err() {
             return;
@@ -691,7 +696,6 @@ async fn handle_local_bridge_client(
             }
         }
     } else {
-        // Incoming HTTP CONNECT or standard HTTP request
         let mut buf = vec![0u8; 8192];
         let n = match client.read(&mut buf).await {
             Ok(n) if n > 0 => n,
@@ -722,7 +726,6 @@ async fn handle_local_bridge_client(
                 pump_bidirectional(client, upstream, up_counter, down_counter).await;
             }
         } else {
-            // Plain HTTP request with full URL
             let without_scheme = target.strip_prefix("http://").unwrap_or(target);
             let host_and_port = without_scheme.split('/').next().unwrap_or("");
             let mut hp = host_and_port.split(':');
@@ -747,36 +750,43 @@ pub fn stop_all_engines(app: &AppHandle) {
         if let Some(tx) = tx_guard.take() {
             let _ = tx.send(true);
         }
-    }
+    };
 
     if let Ok(mut child_guard) = state.singbox_child.lock() {
         if let Some(mut child) = child_guard.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
-    }
+    };
 
     let _ = configure_windows_system_proxy(false, LOCAL_BRIDGE_ADDR);
 
     if let Ok(mut mode_guard) = state.active_mode.lock() {
         *mode_guard = "none".to_string();
-    }
+    };
 }
 
 #[tauri::command]
-pub async fn start_tunnel(
+async fn start_tunnel(
     app: AppHandle,
     proxy: ProxyConfig,
     settings: TunnelSettings,
 ) -> Result<String, String> {
     stop_all_engines(&app);
 
-    let state = app.state::<AppState>();
-    state
-        .close_to_tray
-        .store(settings.close_to_tray, Ordering::SeqCst);
-    state.total_uploaded.store(0, Ordering::SeqCst);
-    state.total_downloaded.store(0, Ordering::SeqCst);
+    let (is_running_flag, total_up, total_down) = {
+        let state = app.state::<AppState>();
+        state
+            .close_to_tray
+            .store(settings.close_to_tray, Ordering::SeqCst);
+        state.total_uploaded.store(0, Ordering::SeqCst);
+        state.total_downloaded.store(0, Ordering::SeqCst);
+        (
+            state.is_running.clone(),
+            state.total_uploaded.clone(),
+            state.total_downloaded.clone(),
+        )
+    };
 
     if settings.mode == "tun" {
         if !check_admin_privileges() {
@@ -850,21 +860,17 @@ pub async fn start_tunnel(
         }
 
         {
-            let mut guard = state.singbox_child.lock().map_err(|e| e.to_string())?;
-            *guard = Some(child);
+            let state = app.state::<AppState>();
+            if let Ok(mut guard) = state.singbox_child.lock() {
+                *guard = Some(child);
+            };
+            if let Ok(mut mode_guard) = state.active_mode.lock() {
+                *mode_guard = "tun".to_string();
+            };
+            state.is_running.store(true, Ordering::SeqCst);
         }
-        {
-            let mut mode_guard = state.active_mode.lock().map_err(|e| e.to_string())?;
-            *mode_guard = "tun".to_string();
-        }
-        state.is_running.store(true, Ordering::SeqCst);
 
-        // Start real Clash API /traffic stream reader
-        let is_running_flag = state.is_running.clone();
-        let total_up = state.total_uploaded.clone();
-        let total_down = state.total_downloaded.clone();
         let app_for_stats = app.clone();
-
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(700)).await;
             let client = reqwest::Client::new();
@@ -904,7 +910,6 @@ pub async fn start_tunnel(
 
         Ok("TUN-туннель запущен (интерфейс ProxyTunnel)".to_string())
     } else {
-        // System Proxy Mode (Local async bridge on 127.0.0.1:10800 + reg.exe / netsh)
         let listener = TcpListener::bind(LOCAL_BRIDGE_ADDR)
             .await
             .map_err(|e| format!("Не удалось занять порт {}: {}", LOCAL_BRIDGE_ADDR, e))?;
@@ -913,17 +918,18 @@ pub async fn start_tunnel(
 
         let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
         {
-            let mut tx_guard = state.bridge_stop_tx.lock().map_err(|e| e.to_string())?;
-            *tx_guard = Some(stop_tx);
+            let state = app.state::<AppState>();
+            if let Ok(mut tx_guard) = state.bridge_stop_tx.lock() {
+                *tx_guard = Some(stop_tx);
+            };
+            if let Ok(mut mode_guard) = state.active_mode.lock() {
+                *mode_guard = "system_proxy".to_string();
+            };
+            state.is_running.store(true, Ordering::SeqCst);
         }
-        {
-            let mut mode_guard = state.active_mode.lock().map_err(|e| e.to_string())?;
-            *mode_guard = "system_proxy".to_string();
-        }
-        state.is_running.store(true, Ordering::SeqCst);
 
-        let up_counter = state.total_uploaded.clone();
-        let down_counter = state.total_downloaded.clone();
+        let up_counter = total_up.clone();
+        let down_counter = total_down.clone();
         let proxy_clone = proxy.clone();
 
         tokio::spawn(async move {
@@ -948,12 +954,7 @@ pub async fn start_tunnel(
             }
         });
 
-        // Telemetry ticker for System Proxy mode using real AtomicU64 counters
-        let is_running_flag = state.is_running.clone();
-        let total_up = state.total_uploaded.clone();
-        let total_down = state.total_downloaded.clone();
         let app_for_stats = app.clone();
-
         tokio::spawn(async move {
             let mut prev_up = 0u64;
             let mut prev_down = 0u64;
@@ -998,7 +999,7 @@ pub async fn start_tunnel(
 }
 
 #[tauri::command]
-pub async fn stop_tunnel(app: AppHandle) -> Result<String, String> {
+async fn stop_tunnel(app: AppHandle) -> Result<String, String> {
     stop_all_engines(&app);
     emit_log(
         &app,
@@ -1009,7 +1010,7 @@ pub async fn stop_tunnel(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn test_proxy_latency(proxy: ProxyConfig) -> Result<LatencyResult, String> {
+async fn test_proxy_latency(proxy: ProxyConfig) -> Result<LatencyResult, String> {
     let start = Instant::now();
     let addr_str = format!("{}:{}", proxy.host.trim(), proxy.port);
 
@@ -1076,7 +1077,9 @@ pub async fn test_proxy_latency(proxy: ProxyConfig) -> Result<LatencyResult, Str
                     Ok(LatencyResult {
                         success: false,
                         latency_ms: None,
-                        error: Some("Ошибка 407: Требуется авторизация или неверный пароль".to_string()),
+                        error: Some(
+                            "Ошибка 407: Требуется авторизация или неверный пароль".to_string(),
+                        ),
                         auth_verified: false,
                     })
                 } else {
@@ -1097,7 +1100,6 @@ pub async fn test_proxy_latency(proxy: ProxyConfig) -> Result<LatencyResult, Str
             }),
         }
     } else {
-        // SOCKS5 real handshake & auth verification
         let has_auth = proxy
             .username
             .as_ref()
@@ -1195,7 +1197,7 @@ pub async fn test_proxy_latency(proxy: ProxyConfig) -> Result<LatencyResult, Str
 }
 
 #[tauri::command]
-pub async fn fetch_external_ip() -> Result<Value, String> {
+async fn fetch_external_ip() -> Result<Value, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(6))
         .build()
@@ -1232,7 +1234,7 @@ pub async fn fetch_external_ip() -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub fn list_running_processes() -> Vec<ProcessItem> {
+fn list_running_processes() -> Vec<ProcessItem> {
     let mut sys = sysinfo::System::new_all();
     sys.refresh_processes();
 
@@ -1259,16 +1261,19 @@ pub fn list_running_processes() -> Vec<ProcessItem> {
 }
 
 #[tauri::command]
-pub fn run_system_diagnostics(app: AppHandle) -> DiagnosticsReport {
+fn run_system_diagnostics(app: AppHandle) -> DiagnosticsReport {
     let singbox_path = resolve_resource_file(&app, "sing-box.exe");
     let wintun_path = resolve_resource_file(&app, "wintun.dll");
     let config_path = get_appdata_dir().join("singbox-config.json");
-    let state = app.state::<AppState>();
-    let active_mode = state
-        .active_mode
-        .lock()
-        .map(|m| m.clone())
-        .unwrap_or_else(|_| "none".to_string());
+    let active_mode = {
+        let state = app.state::<AppState>();
+        let res = state
+            .active_mode
+            .lock()
+            .map(|m| m.clone())
+            .unwrap_or_else(|_| "none".to_string());
+        res
+    };
 
     DiagnosticsReport {
         singbox_present: singbox_path.exists(),
@@ -1282,7 +1287,7 @@ pub fn run_system_diagnostics(app: AppHandle) -> DiagnosticsReport {
 }
 
 #[tauri::command]
-pub async fn check_github_updates(repo: String) -> Result<GithubReleaseInfo, String> {
+async fn check_github_updates(repo: String) -> Result<GithubReleaseInfo, String> {
     let url = format!("https://api.github.com/repos/{}/releases/latest", repo.trim());
     let client = reqwest::Client::builder()
         .user_agent("ProxyTunnel-Windows-Client/1.2.0")
@@ -1338,7 +1343,7 @@ pub async fn check_github_updates(repo: String) -> Result<GithubReleaseInfo, Str
 }
 
 #[tauri::command]
-pub async fn download_and_install_update(
+async fn download_and_install_update(
     app: AppHandle,
     download_url: String,
     asset_name: String,
@@ -1363,7 +1368,6 @@ pub async fn download_and_install_update(
     fs::write(&target_path, &bytes)
         .map_err(|e| format!("Не удалось сохранить установщик: {}", e))?;
 
-    // Guaranteed engine stop before launching update installer
     stop_all_engines(&app);
 
     #[cfg(target_os = "windows")]
@@ -1433,8 +1437,11 @@ fn main() {
         .on_window_event(|event| {
             if let WindowEvent::CloseRequested { api, .. } = event.event() {
                 let app = event.window().app_handle();
-                let state = app.state::<AppState>();
-                if state.close_to_tray.load(Ordering::SeqCst) {
+                let should_hide = {
+                    let state = app.state::<AppState>();
+                    state.close_to_tray.load(Ordering::SeqCst)
+                };
+                if should_hide {
                     let _ = event.window().hide();
                     api.prevent_close();
                 } else {
