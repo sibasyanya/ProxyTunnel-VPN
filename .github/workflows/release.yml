@@ -1,0 +1,88 @@
+name: Release ProxyTunnel Windows (x64)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Download sing-box 1.12.12 and Wintun 0.14.1 into src-tauri/resources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $resDir = Join-Path $env:GITHUB_WORKSPACE "src-tauri\resources"
+          New-Item -ItemType Directory -Force -Path $resDir | Out-Null
+
+          # 1. Download sing-box v1.12.12 (windows-amd64)
+          $sbVersion = "1.12.12"
+          $sbZip = Join-Path $env:RUNNER_TEMP "sing-box-$sbVersion-windows-amd64.zip"
+          $sbExtract = Join-Path $env:RUNNER_TEMP "sing-box-extract"
+          $sbUrl = "https://github.com/SagerNet/sing-box/releases/download/v$sbVersion/sing-box-$sbVersion-windows-amd64.zip"
+
+          Write-Host "Downloading sing-box from $sbUrl ..."
+          Invoke-WebRequest -Uri $sbUrl -OutFile $sbZip
+          Expand-Archive -Path $sbZip -DestinationPath $sbExtract -Force
+
+          $sbExe = Get-ChildItem -Path $sbExtract -Filter "sing-box.exe" -Recurse | Select-Object -First 1
+          if (-not $sbExe) {
+            throw "sing-box.exe not found in downloaded archive"
+          }
+          Copy-Item -Path $sbExe.FullName -Destination (Join-Path $resDir "sing-box.exe") -Force
+
+          # 2. Download Wintun 0.14.1 (amd64/wintun.dll)
+          $wtZip = Join-Path $env:RUNNER_TEMP "wintun-0.14.1.zip"
+          $wtExtract = Join-Path $env:RUNNER_TEMP "wintun-extract"
+          $wtUrl = "https://www.wintun.net/builds/wintun-0.14.1.zip"
+
+          Write-Host "Downloading Wintun from $wtUrl ..."
+          Invoke-WebRequest -Uri $wtUrl -OutFile $wtZip
+          Expand-Archive -Path $wtZip -DestinationPath $wtExtract -Force
+
+          $wtDll = Join-Path $wtExtract "wintun\bin\amd64\wintun.dll"
+          if (-not (Test-Path $wtDll)) {
+            throw "amd64/wintun.dll not found in downloaded archive"
+          }
+          Copy-Item -Path $wtDll -Destination (Join-Path $resDir "wintun.dll") -Force
+
+          Write-Host "Verified resources contents:"
+          Get-ChildItem -Path $resDir
+
+      - name: Build and publish Tauri Windows installers (.exe NSIS & .msi)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: 'ProxyTunnel v__VERSION__'
+          releaseBody: 'Автоматическая сборка ProxyTunnel для Windows 10/11 (x64) со встроенным ядром sing-box v1.12.12 и драйвером Wintun 0.14.1.'
+          releaseDraft: false
+          prerelease: false

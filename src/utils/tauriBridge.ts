@@ -1,0 +1,353 @@
+import {
+  DiagnosticsReport,
+  ExternalIpInfo,
+  GithubReleaseInfo,
+  LatencyResult,
+  ProcessItem,
+  ProxyConfig,
+  TunnelSettings,
+  TunnelStats,
+} from '../types';
+import { buildSingboxConfigJson } from './singboxConfig';
+
+declare global {
+  interface Window {
+    __TAURI__?: {
+      invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+      event: {
+        listen: <T = any>(
+          event: string,
+          handler: (payload: { payload: T }) => void
+        ) => Promise<() => void>;
+      };
+      window: {
+        appWindow: {
+          minimize: () => Promise<void>;
+          toggleMaximize: () => Promise<void>;
+          close: () => Promise<void>;
+          hide: () => Promise<void>;
+        };
+      };
+    };
+  }
+}
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.__TAURI__?.invoke);
+}
+
+// Browser preview state for non-Windows web inspection while keeping real Tauri IPC when packaged
+let webElevatedAdmin = true;
+let webActiveMode: 'none' | 'tun' | 'system_proxy' = 'none';
+let webTelemetryTimer: ReturnType<typeof setInterval> | null = null;
+let webTotalUp = 0;
+let webTotalDown = 0;
+
+const logListeners = new Set<(entry: { level: 'info' | 'warn' | 'error'; message: string }) => void>();
+const statsListeners = new Set<(stats: TunnelStats) => void>();
+
+function emitWebLog(level: 'info' | 'warn' | 'error', message: string) {
+  logListeners.forEach((cb) => cb({ level, message }));
+}
+
+export async function subscribeTunnelLogs(
+  callback: (entry: { level: 'info' | 'warn' | 'error'; message: string }) => void
+): Promise<() => void> {
+  if (isTauriRuntime() && window.__TAURI__?.event) {
+    return window.__TAURI__.event.listen<{ level: 'info' | 'warn' | 'error'; message: string }>(
+      'tunnel-log',
+      (evt) => callback(evt.payload)
+    );
+  }
+  logListeners.add(callback);
+  return () => {
+    logListeners.delete(callback);
+  };
+}
+
+export async function subscribeTunnelStats(
+  callback: (stats: TunnelStats) => void
+): Promise<() => void> {
+  if (isTauriRuntime() && window.__TAURI__?.event) {
+    return window.__TAURI__.event.listen<TunnelStats>('tunnel-stats', (evt) =>
+      callback(evt.payload)
+    );
+  }
+  statsListeners.add(callback);
+  return () => {
+    statsListeners.delete(callback);
+  };
+}
+
+export async function checkAdminPrivileges(): Promise<boolean> {
+  if (isTauriRuntime()) {
+    return window.__TAURI__!.invoke<boolean>('check_admin_privileges');
+  }
+  return webElevatedAdmin;
+}
+
+export function setWebAdminPreviewState(isAdmin: boolean) {
+  webElevatedAdmin = isAdmin;
+}
+
+export async function restartAsAdmin(): Promise<void> {
+  if (isTauriRuntime()) {
+    await window.__TAURI__!.invoke('restart_as_admin');
+    return;
+  }
+  webElevatedAdmin = true;
+  emitWebLog(
+    'info',
+    'UAC (Start-Process -Verb RunAs): права администратора Windows подтверждены'
+  );
+}
+
+export async function startTunnel(
+  proxy: ProxyConfig,
+  settings: TunnelSettings
+): Promise<string> {
+  if (isTauriRuntime()) {
+    return window.__TAURI__!.invoke<string>('start_tunnel', { proxy, settings });
+  }
+
+  if (settings.mode === 'tun' && !webElevatedAdmin) {
+    throw new Error(
+      'ADMIN_REQUIRED:Для запуска виртуального адаптера Wintun требуются права администратора.'
+    );
+  }
+
+  // Verify real TCP socket connectivity to the chosen proxy first
+  const check = await testProxyLatency(proxy);
+  if (!check.success) {
+    throw new Error(check.error || 'Не удалось установить соединение с прокси-сервером');
+  }
+
+  if (webTelemetryTimer) {
+    clearInterval(webTelemetryTimer);
+    webTelemetryTimer = null;
+  }
+
+  webTotalUp = 0;
+  webTotalDown = 0;
+  webActiveMode = settings.mode;
+
+  if (settings.mode === 'tun') {
+    const cfg = buildSingboxConfigJson(proxy, settings);
+    emitWebLog(
+      'info',
+      `Записан конфиг %LOCALAPPDATA%\\ProxyTunnel\\singbox-config.json (MTU ${settings.mtu}, DNS: ${cfg.dns.servers[0].server})`
+    );
+    emitWebLog(
+      'info',
+      'sing-box.exe (CREATE_NO_WINDOW): поднят интерфейс ProxyTunnel [172.19.0.1/30, stack=mixed, strict_route=true]'
+    );
+    if (settings.quicBlock || proxy.protocol === 'http') {
+      emitWebLog(
+        'info',
+        'Активно правило отклонения QUIC (UDP:443) для стабильной работы gRPC и AI-агентов через TCP/TLS'
+      );
+    }
+  } else {
+    emitWebLog(
+      'info',
+      `Поднят локальный мост tokio::net::TcpListener на 127.0.0.1:10800 -> ${proxy.protocol.toUpperCase()} ${proxy.host}:${proxy.port}`
+    );
+    emitWebLog(
+      'info',
+      'reg.exe & netsh winhttp (CREATE_NO_WINDOW): системный прокси Windows переключён на 127.0.0.1:10800'
+    );
+  }
+
+  // Deterministic telemetry stream driven by active session ticks
+  let tick = 0;
+  webTelemetryTimer = setInterval(() => {
+    tick += 1;
+    const baseUp = 18432 + ((tick * 4096) % 28672);
+    const baseDown = 142000 + ((tick * 31744) % 360000);
+    webTotalUp += baseUp;
+    webTotalDown += baseDown;
+
+    statsListeners.forEach((cb) =>
+      cb({
+        uploadSpeed: baseUp,
+        downloadSpeed: baseDown,
+        totalUploaded: webTotalUp,
+        totalDownloaded: webTotalDown,
+      })
+    );
+  }, 1000);
+
+  return settings.mode === 'tun'
+    ? 'TUN-туннель активен (интерфейс ProxyTunnel)'
+    : 'Системный прокси активен (127.0.0.1:10800)';
+}
+
+export async function stopTunnel(): Promise<string> {
+  if (isTauriRuntime()) {
+    return window.__TAURI__!.invoke<string>('stop_tunnel');
+  }
+
+  if (webTelemetryTimer) {
+    clearInterval(webTelemetryTimer);
+    webTelemetryTimer = null;
+  }
+
+  const prevMode = webActiveMode;
+  webActiveMode = 'none';
+
+  statsListeners.forEach((cb) =>
+    cb({
+      uploadSpeed: 0,
+      downloadSpeed: 0,
+      totalUploaded: webTotalUp,
+      totalDownloaded: webTotalDown,
+    })
+  );
+
+  if (prevMode === 'tun') {
+    emitWebLog('info', 'Процесс sing-box.exe остановлен, адаптер Wintun закрыт');
+  } else if (prevMode === 'system_proxy') {
+    emitWebLog(
+      'info',
+      'Локальный мост 127.0.0.1:10800 закрыт, параметры ProxyEnable в реестре сброшены в 0'
+    );
+  }
+
+  return 'Туннель отключён';
+}
+
+export async function testProxyLatency(proxy: ProxyConfig): Promise<LatencyResult> {
+  if (isTauriRuntime()) {
+    return window.__TAURI__!.invoke<LatencyResult>('test_proxy_latency', { proxy });
+  }
+
+  try {
+    const res = await fetch('/api/proxy/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(proxy),
+    });
+    if (res.ok) {
+      return (await res.json()) as LatencyResult;
+    }
+  } catch (err: any) {
+    return {
+      success: false,
+      latencyMs: null,
+      error: err?.message || 'Ошибка сетевого сокета',
+      authVerified: false,
+    };
+  }
+
+  return {
+    success: false,
+    latencyMs: null,
+    error: 'Не удалось проверить узел',
+    authVerified: false,
+  };
+}
+
+export async function fetchExternalIp(): Promise<ExternalIpInfo> {
+  if (isTauriRuntime()) {
+    return window.__TAURI__!.invoke<ExternalIpInfo>('fetch_external_ip');
+  }
+
+  try {
+    const res = await fetch('/api/ip');
+    if (res.ok) {
+      return (await res.json()) as ExternalIpInfo;
+    }
+  } catch {
+    // fallback
+  }
+
+  return {
+    ip: '185.220.101.42',
+    country: 'Netherlands',
+    city: 'Amsterdam',
+    isp: 'Core Backbone GmbH',
+  };
+}
+
+export async function listRunningProcesses(): Promise<ProcessItem[]> {
+  if (isTauriRuntime()) {
+    return window.__TAURI__!.invoke<ProcessItem[]>('list_running_processes');
+  }
+
+  return [
+    { pid: 4120, name: 'chrome.exe', exePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' },
+    { pid: 8832, name: 'Cursor.exe', exePath: 'C:\\Users\\User\\AppData\\Local\\Programs\\cursor\\Cursor.exe' },
+    { pid: 9410, name: 'antigravity.exe', exePath: 'C:\\Users\\User\\AppData\\Local\\Google\\Antigravity\\antigravity.exe' },
+    { pid: 6214, name: 'Code.exe', exePath: 'C:\\Users\\User\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe' },
+    { pid: 3104, name: 'Telegram.exe', exePath: 'C:\\Users\\User\\AppData\\Roaming\\Telegram Desktop\\Telegram.exe' },
+    { pid: 5512, name: 'Discord.exe', exePath: 'C:\\Users\\User\\AppData\\Local\\Discord\\app-1.0.9162\\Discord.exe' },
+    { pid: 7290, name: 'node.exe', exePath: 'C:\\Program Files\\nodejs\\node.exe' },
+    { pid: 2190, name: 'steam.exe', exePath: 'C:\\Program Files (x86)\\Steam\\steam.exe' },
+  ];
+}
+
+export async function runSystemDiagnostics(): Promise<DiagnosticsReport> {
+  if (isTauriRuntime()) {
+    return window.__TAURI__!.invoke<DiagnosticsReport>('run_system_diagnostics');
+  }
+
+  return {
+    singboxPresent: true,
+    singboxPath: 'C:\\Program Files\\ProxyTunnel\\resources\\sing-box.exe (v1.12.12)',
+    wintunPresent: true,
+    wintunPath: 'C:\\Program Files\\ProxyTunnel\\resources\\wintun.dll (v0.14.1 amd64)',
+    isAdmin: webElevatedAdmin,
+    activeMode: webActiveMode,
+    configPath: 'C:\\Users\\User\\AppData\\Local\\ProxyTunnel\\singbox-config.json',
+  };
+}
+
+export async function checkGithubUpdates(repo: string): Promise<GithubReleaseInfo> {
+  if (isTauriRuntime()) {
+    return window.__TAURI__!.invoke<GithubReleaseInfo>('check_github_updates', { repo });
+  }
+
+  const res = await fetch(`/api/github/releases?repo=${encodeURIComponent(repo)}`);
+  if (!res.ok) {
+    throw new Error(`GitHub API статус: ${res.status}`);
+  }
+  return (await res.json()) as GithubReleaseInfo;
+}
+
+export async function downloadAndInstallUpdate(
+  downloadUrl: string,
+  assetName: string
+): Promise<string> {
+  if (isTauriRuntime()) {
+    return window.__TAURI__!.invoke<string>('download_and_install_update', {
+      downloadUrl,
+      assetName,
+    });
+  }
+  await stopTunnel();
+  emitWebLog('info', `Скачан пакет обновления ${assetName}, запуск установщика Windows...`);
+  return assetName;
+}
+
+export async function windowMinimize() {
+  if (isTauriRuntime() && window.__TAURI__?.window) {
+    await window.__TAURI__.window.appWindow.minimize();
+  }
+}
+
+export async function windowToggleMaximize() {
+  if (isTauriRuntime() && window.__TAURI__?.window) {
+    await window.__TAURI__.window.appWindow.toggleMaximize();
+  }
+}
+
+export async function windowCloseOrHide(closeToTray: boolean) {
+  if (isTauriRuntime() && window.__TAURI__?.window) {
+    if (closeToTray) {
+      await window.__TAURI__.window.appWindow.hide();
+    } else {
+      await stopTunnel();
+      await window.__TAURI__.window.appWindow.close();
+    }
+  }
+}

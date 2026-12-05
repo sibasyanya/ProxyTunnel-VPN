@@ -1,0 +1,24 @@
+[package]
+name = "proxytunnel"
+version = "1.2.0"
+description = "ProxyTunnel — Десктопный VPN-клиент для Windows 10/11 (TUN sing-box + System Proxy)"
+authors = ["ProxyTunnel Team"]
+license = "MIT"
+repository = "https://github.com/proxytunnel/proxytunnel-windows"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "1.5", features = [] }
+
+[dependencies]
+tauri = { version = "1.5", features = [ "dialog-open", "dialog-save", "fs-all", "http-all", "path-all", "process-all", "shell-open", "system-tray", "window-all"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.37", features = ["full"] }
+reqwest = { version = "0.11", features = ["json", "stream", "rustls-tls"], default-features = false }
+base64 = "0.21"
+futures-util = "0.3"
+sysinfo = "0.30"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

@@ -1,0 +1,6 @@
+{
+  "name": "ProxyTunnel",
+  "description": "Десктопный VPN-клиент для Windows 10/11 на базе Tauri, Rust и sing-box (TUN-режим и системный прокси).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
