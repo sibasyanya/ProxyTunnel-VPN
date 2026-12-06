@@ -110,6 +110,7 @@ pub struct GithubReleaseInfo {
 pub struct AppState {
     pub is_running: Arc<AtomicBool>,
     pub active_mode: Mutex<String>,
+    pub active_proxy: Mutex<Option<ProxyConfig>>,
     pub close_to_tray: Arc<AtomicBool>,
     pub singbox_child: Mutex<Option<Child>>,
     pub bridge_stop_tx: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
@@ -122,6 +123,7 @@ impl Default for AppState {
         Self {
             is_running: Arc::new(AtomicBool::new(false)),
             active_mode: Mutex::new("none".to_string()),
+            active_proxy: Mutex::new(None),
             close_to_tray: Arc::new(AtomicBool::new(true)),
             singbox_child: Mutex::new(None),
             bridge_stop_tx: Mutex::new(None),
@@ -131,12 +133,40 @@ impl Default for AppState {
     }
 }
 
+fn strip_ansi_codes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for ch in chars.by_ref() {
+                    if ch.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn emit_log(app: &AppHandle, level: &str, message: &str) {
+    let clean = strip_ansi_codes(message);
+    let inferred_level = if clean.contains("ERROR") || clean.contains("FATAL") {
+        "error"
+    } else if clean.contains("WARN") {
+        "warn"
+    } else {
+        level
+    };
     let _ = app.emit_all(
         "tunnel-log",
         json!({
-            "level": level,
-            "message": message,
+            "level": inferred_level,
+            "message": clean,
         }),
     );
 }
@@ -293,11 +323,36 @@ pub fn build_singbox_config(proxy: &ProxyConfig, settings: &TunnelSettings) -> V
         json!({ "action": "sniff" }),
         json!({ "protocol": "dns", "action": "hijack-dns" }),
         json!({ "ip_is_private": true, "outbound": "direct" }),
-        json!({
-            "process_name": ["proxytunnel.exe", "ProxyTunnel.exe", "sing-box.exe"],
-            "outbound": "direct"
-        }),
     ];
+
+    // Prevent routing loop when antivirus network filters (like Dr.Web dwnetfilter.exe)
+    // intercept sing-box's own connection to the proxy server IP/domain
+    let clean_host = proxy.host.trim();
+    if !clean_host.is_empty() {
+        if clean_host.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            rules.push(json!({
+                "ip_cidr": [format!("{}/32", clean_host)],
+                "outbound": "direct"
+            }));
+        } else {
+            rules.push(json!({
+                "domain": [clean_host],
+                "outbound": "direct"
+            }));
+        }
+    }
+
+    rules.push(json!({
+        "process_name": [
+            "proxytunnel.exe",
+            "ProxyTunnel.exe",
+            "sing-box.exe",
+            "dwnetfilter.exe",
+            "dwservice.exe",
+            "spidergate.exe"
+        ],
+        "outbound": "direct"
+    }));
 
     if settings.ipv6_block {
         rules.push(json!({
@@ -351,10 +406,26 @@ pub fn build_singbox_config(proxy: &ProxyConfig, settings: &TunnelSettings) -> V
         "proxy"
     };
 
+    let mut tun_inbound = json!({
+        "type": "tun",
+        "tag": "tun-in",
+        "interface_name": "ProxyTunnel",
+        "address": ["172.19.0.1/30"],
+        "mtu": settings.mtu,
+        "auto_route": true,
+        "strict_route": settings.kill_switch,
+        "stack": "mixed"
+    });
+
+    if clean_host.chars().all(|c| c.is_ascii_digit() || c == '.') && !clean_host.is_empty() {
+        tun_inbound["route_exclude_address"] = json!([format!("{}/32", clean_host)]);
+    }
+
     json!({
         "log": {
             "level": "info",
-            "timestamp": true
+            "timestamp": true,
+            "disabled": false
         },
         "experimental": {
             "clash_api": {
@@ -363,16 +434,7 @@ pub fn build_singbox_config(proxy: &ProxyConfig, settings: &TunnelSettings) -> V
         },
         "dns": dns_obj,
         "inbounds": [
-            {
-                "type": "tun",
-                "tag": "tun-in",
-                "interface_name": "ProxyTunnel",
-                "address": ["172.19.0.1/30"],
-                "mtu": settings.mtu,
-                "auto_route": true,
-                "strict_route": true,
-                "stack": "mixed"
-            }
+            tun_inbound
         ],
         "outbounds": [
             proxy_outbound,
@@ -780,6 +842,9 @@ pub fn stop_all_engines(app: &AppHandle) {
     if let Ok(mut mode_guard) = state.active_mode.lock() {
         *mode_guard = "none".to_string();
     };
+    if let Ok(mut proxy_guard) = state.active_proxy.lock() {
+        *proxy_guard = None;
+    };
 }
 
 #[tauri::command]
@@ -844,6 +909,7 @@ async fn start_tunnel(
 
         let mut cmd = Command::new(&singbox_bin);
         cmd.args(["run", "-c", &config_path.to_string_lossy()])
+            .env("NO_COLOR", "1")
             .current_dir(singbox_bin.parent().unwrap_or(&app_dir))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -884,7 +950,7 @@ async fn start_tunnel(
                             buf.push(line.clone());
                         }
                     }
-                    emit_log(&app_clone, "error", &line);
+                    emit_log(&app_clone, "info", &line);
                 }
             });
         }
@@ -914,6 +980,9 @@ async fn start_tunnel(
             };
             if let Ok(mut mode_guard) = state.active_mode.lock() {
                 *mode_guard = "tun".to_string();
+            };
+            if let Ok(mut proxy_guard) = state.active_proxy.lock() {
+                *proxy_guard = Some(proxy.clone());
             };
             state.is_running.store(true, Ordering::SeqCst);
         }
@@ -972,6 +1041,9 @@ async fn start_tunnel(
             };
             if let Ok(mut mode_guard) = state.active_mode.lock() {
                 *mode_guard = "system_proxy".to_string();
+            };
+            if let Ok(mut proxy_guard) = state.active_proxy.lock() {
+                *proxy_guard = Some(proxy.clone());
             };
             state.is_running.store(true, Ordering::SeqCst);
         }
@@ -1247,14 +1319,64 @@ async fn test_proxy_latency(proxy: ProxyConfig) -> Result<LatencyResult, String>
     }
 }
 
+async fn fetch_ip_over_proxy(proxy: &ProxyConfig) -> Result<Value, String> {
+    let mut stream = connect_upstream(proxy, "ipwho.is", 80).await?;
+    let req = "GET / HTTP/1.1\r\nHost: ipwho.is\r\nUser-Agent: ProxyTunnel/1.2.0\r\nAccept: application/json\r\nConnection: close\r\n\r\n";
+    stream
+        .write_all(req.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let mut raw = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut raw))
+        .await
+        .map_err(|_| "timeout reading ipwho.is".to_string())?
+        .map_err(|e| e.to_string())?;
+
+    let text = String::from_utf8_lossy(&raw);
+    if let Some(idx) = text.find('{') {
+        if let Some(end_idx) = text.rfind('}') {
+            if end_idx >= idx {
+                if let Ok(json_val) = serde_json::from_str::<Value>(&text[idx..=end_idx]) {
+                    if json_val["success"].as_bool().unwrap_or(false) {
+                        return Ok(json!({
+                            "ip": json_val["ip"].as_str().unwrap_or("Неизвестно"),
+                            "country": json_val["country"].as_str().unwrap_or(""),
+                            "city": json_val["city"].as_str().unwrap_or(""),
+                            "isp": json_val["connection"]["isp"].as_str().unwrap_or("")
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    Err("Failed to parse proxy IP response".to_string())
+}
+
 #[tauri::command]
-async fn fetch_external_ip() -> Result<Value, String> {
+async fn fetch_external_ip(app: AppHandle) -> Result<Value, String> {
+    let active_proxy_opt = {
+        let state = app.state::<AppState>();
+        let is_active = state.is_running.load(Ordering::SeqCst);
+        if is_active {
+            state.active_proxy.lock().ok().and_then(|g| g.clone())
+        } else {
+            None
+        }
+    };
+
+    if let Some(proxy) = active_proxy_opt {
+        if let Ok(val) = fetch_ip_over_proxy(&proxy).await {
+            return Ok(val);
+        }
+    }
+
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(4))
         .build()
         .map_err(|e| e.to_string())?;
 
-    if let Ok(resp) = client.get("https://ipwho.is/").send().await {
+    if let Ok(resp) = client.get("http://ipwho.is/").send().await {
         if let Ok(json_val) = resp.json::<Value>().await {
             if json_val["success"].as_bool().unwrap_or(false) {
                 return Ok(json!({

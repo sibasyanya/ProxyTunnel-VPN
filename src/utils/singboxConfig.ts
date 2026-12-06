@@ -90,11 +90,35 @@ export function buildSingboxConfigJson(
     { action: 'sniff' },
     { protocol: 'dns', action: 'hijack-dns' },
     { ip_is_private: true, outbound: 'direct' },
-    {
-      process_name: ['proxytunnel.exe', 'ProxyTunnel.exe', 'sing-box.exe'],
-      outbound: 'direct',
-    },
   ];
+
+  const cleanHost = proxy.host.trim();
+  const isIpv4Host = /^[0-9.]+$/.test(cleanHost);
+  if (cleanHost.length > 0) {
+    if (isIpv4Host) {
+      rules.push({
+        ip_cidr: [`${cleanHost}/32`],
+        outbound: 'direct',
+      });
+    } else {
+      rules.push({
+        domain: [cleanHost],
+        outbound: 'direct',
+      });
+    }
+  }
+
+  rules.push({
+    process_name: [
+      'proxytunnel.exe',
+      'ProxyTunnel.exe',
+      'sing-box.exe',
+      'dwnetfilter.exe',
+      'dwservice.exe',
+      'spidergate.exe',
+    ],
+    outbound: 'direct',
+  });
 
   if (settings.ipv6Block) {
     rules.push({
@@ -146,6 +170,21 @@ export function buildSingboxConfigJson(
     finalOutbound = 'proxy';
   }
 
+  const tunInbound: Record<string, unknown> = {
+    type: 'tun',
+    tag: 'tun-in',
+    interface_name: 'ProxyTunnel',
+    address: ['172.19.0.1/30'],
+    mtu: Number(settings.mtu) || 1400,
+    auto_route: true,
+    strict_route: settings.killSwitch,
+    stack: 'mixed',
+  };
+
+  if (isIpv4Host && cleanHost.length > 0) {
+    tunInbound.route_exclude_address = [`${cleanHost}/32`];
+  }
+
   return {
     log: {
       level: 'info',
@@ -157,18 +196,7 @@ export function buildSingboxConfigJson(
       },
     },
     dns,
-    inbounds: [
-      {
-        type: 'tun',
-        tag: 'tun-in',
-        interface_name: 'ProxyTunnel',
-        address: ['172.19.0.1/30'],
-        mtu: Number(settings.mtu) || 1400,
-        auto_route: true,
-        strict_route: true,
-        stack: 'mixed',
-      },
-    ],
+    inbounds: [tunInbound],
     outbounds: [
       proxyOutbound,
       {
