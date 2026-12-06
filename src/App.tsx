@@ -102,7 +102,18 @@ export default function App() {
   const [settings, setSettings] = useState<TunnelSettings>(() => {
     try {
       const saved = localStorage.getItem('proxytunnel_settings');
-      if (saved) return { ...INITIAL_SETTINGS, ...JSON.parse(saved) };
+      if (saved) {
+        const parsed = { ...INITIAL_SETTINGS, ...JSON.parse(saved) };
+        if (Array.isArray(parsed.splitTunnelApps)) {
+          parsed.splitTunnelApps = parsed.splitTunnelApps.filter(
+            (app: string) =>
+              !['dwnetfilter.exe', 'dwservice.exe', 'spidergate.exe'].includes(
+                app.trim().toLowerCase()
+              )
+          );
+        }
+        return parsed;
+      }
     } catch {
       // ignore
     }

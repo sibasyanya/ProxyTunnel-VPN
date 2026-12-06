@@ -322,6 +322,7 @@ pub fn build_singbox_config(proxy: &ProxyConfig, settings: &TunnelSettings) -> V
     let mut rules: Vec<Value> = vec![
         json!({ "action": "sniff" }),
         json!({ "protocol": "dns", "action": "hijack-dns" }),
+        json!({ "port": 53, "action": "hijack-dns" }),
         json!({ "ip_is_private": true, "outbound": "direct" }),
     ];
 
@@ -346,10 +347,7 @@ pub fn build_singbox_config(proxy: &ProxyConfig, settings: &TunnelSettings) -> V
         "process_name": [
             "proxytunnel.exe",
             "ProxyTunnel.exe",
-            "sing-box.exe",
-            "dwnetfilter.exe",
-            "dwservice.exe",
-            "spidergate.exe"
+            "sing-box.exe"
         ],
         "outbound": "direct"
     }));
@@ -385,7 +383,13 @@ pub fn build_singbox_config(proxy: &ProxyConfig, settings: &TunnelSettings) -> V
         .split_tunnel_apps
         .iter()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .filter(|s| {
+            let lower = s.to_lowercase();
+            !s.is_empty()
+                && lower != "dwnetfilter.exe"
+                && lower != "dwservice.exe"
+                && lower != "spidergate.exe"
+        })
         .collect();
 
     let final_outbound = if settings.split_tunnel_mode == "whitelist" {

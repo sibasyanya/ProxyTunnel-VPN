@@ -89,6 +89,7 @@ export function buildSingboxConfigJson(
   const rules: Array<Record<string, unknown>> = [
     { action: 'sniff' },
     { protocol: 'dns', action: 'hijack-dns' },
+    { port: 53, action: 'hijack-dns' },
     { ip_is_private: true, outbound: 'direct' },
   ];
 
@@ -109,14 +110,7 @@ export function buildSingboxConfigJson(
   }
 
   rules.push({
-    process_name: [
-      'proxytunnel.exe',
-      'ProxyTunnel.exe',
-      'sing-box.exe',
-      'dwnetfilter.exe',
-      'dwservice.exe',
-      'spidergate.exe',
-    ],
+    process_name: ['proxytunnel.exe', 'ProxyTunnel.exe', 'sing-box.exe'],
     outbound: 'direct',
   });
 
@@ -149,7 +143,13 @@ export function buildSingboxConfigJson(
 
   const cleanApps = settings.splitTunnelApps
     .map((app) => app.trim())
-    .filter((app) => app.length > 0);
+    .filter(
+      (app) =>
+        app.length > 0 &&
+        !['dwnetfilter.exe', 'dwservice.exe', 'spidergate.exe'].includes(
+          app.toLowerCase()
+        )
+    );
 
   let finalOutbound = 'proxy';
   if (settings.splitTunnelMode === 'whitelist') {
