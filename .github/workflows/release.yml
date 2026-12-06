@@ -34,8 +34,11 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
-      - name: Install frontend dependencies
-        run: npm install --legacy-peer-deps --no-audit --no-fund
+      - name: Remove non-npm lockfiles and install frontend dependencies
+        shell: pwsh
+        run: |
+          Remove-Item -Path "bun.lock", "bun.lockb", "yarn.lock", "pnpm-lock.yaml" -Force -ErrorAction SilentlyContinue
+          npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Ensure valid Windows BMP ICO and PNG icons exist
         shell: pwsh
@@ -174,6 +177,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          tauriScript: npm run tauri
           tagName: v__VERSION__
           releaseName: 'ProxyTunnel v__VERSION__'
           releaseBody: 'ProxyTunnel v__VERSION__ for Windows 10/11 (x64) with sing-box v1.12.12 and Wintun 0.14.1.'
