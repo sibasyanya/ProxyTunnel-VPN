@@ -1,3 +1,7 @@
+import { invoke } from '@tauri-apps/api/tauri';
+import { listen } from '@tauri-apps/api/event';
+import { appWindow } from '@tauri-apps/api/window';
+import { open as openNativeDialog } from '@tauri-apps/api/dialog';
 import {
   DiagnosticsReport,
   ExternalIpInfo,
@@ -10,40 +14,23 @@ import {
 } from '../types';
 import { buildSingboxConfigJson } from './singboxConfig';
 
-declare global {
-  interface Window {
-    __TAURI__?: {
-      invoke: <T = any>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
-      event: {
-        listen: <T = any>(
-          event: string,
-          handler: (payload: { payload: T }) => void
-        ) => Promise<() => void>;
-      };
-      window: {
-        appWindow: {
-          minimize: () => Promise<void>;
-          toggleMaximize: () => Promise<void>;
-          close: () => Promise<void>;
-          hide: () => Promise<void>;
-        };
-      };
-    };
-  }
-}
-
 export function isTauriRuntime(): boolean {
-  return typeof window !== 'undefined' && Boolean(window.__TAURI__?.invoke);
+  return (
+    typeof window !== 'undefined' &&
+    (typeof window.__TAURI_IPC__ === 'function' || Boolean(window.__TAURI__))
+  );
 }
 
-// Browser preview state for non-Windows web inspection while keeping real Tauri IPC when packaged
+// Browser preview state for non-Windows web inspection while using real Tauri IPC when packaged
 let webElevatedAdmin = true;
 let webActiveMode: 'none' | 'tun' | 'system_proxy' = 'none';
 let webTelemetryTimer: ReturnType<typeof setInterval> | null = null;
 let webTotalUp = 0;
 let webTotalDown = 0;
 
-const logListeners = new Set<(entry: { level: 'info' | 'warn' | 'error'; message: string }) => void>();
+const logListeners = new Set<
+  (entry: { level: 'info' | 'warn' | 'error'; message: string }) => void
+>();
 const statsListeners = new Set<(stats: TunnelStats) => void>();
 
 function emitWebLog(level: 'info' | 'warn' | 'error', message: string) {
@@ -53,8 +40,8 @@ function emitWebLog(level: 'info' | 'warn' | 'error', message: string) {
 export async function subscribeTunnelLogs(
   callback: (entry: { level: 'info' | 'warn' | 'error'; message: string }) => void
 ): Promise<() => void> {
-  if (isTauriRuntime() && window.__TAURI__?.event) {
-    return window.__TAURI__.event.listen<{ level: 'info' | 'warn' | 'error'; message: string }>(
+  if (isTauriRuntime()) {
+    return listen<{ level: 'info' | 'warn' | 'error'; message: string }>(
       'tunnel-log',
       (evt) => callback(evt.payload)
     );
@@ -68,10 +55,8 @@ export async function subscribeTunnelLogs(
 export async function subscribeTunnelStats(
   callback: (stats: TunnelStats) => void
 ): Promise<() => void> {
-  if (isTauriRuntime() && window.__TAURI__?.event) {
-    return window.__TAURI__.event.listen<TunnelStats>('tunnel-stats', (evt) =>
-      callback(evt.payload)
-    );
+  if (isTauriRuntime()) {
+    return listen<TunnelStats>('tunnel-stats', (evt) => callback(evt.payload));
   }
   statsListeners.add(callback);
   return () => {
@@ -79,11 +64,26 @@ export async function subscribeTunnelStats(
   };
 }
 
+export async function subscribeTrayStopped(
+  callback: () => void
+): Promise<() => void> {
+  if (isTauriRuntime()) {
+    return listen('tunnel-stopped-from-tray', () => callback());
+  }
+  return () => {};
+}
+
 export async function checkAdminPrivileges(): Promise<boolean> {
   if (isTauriRuntime()) {
-    return window.__TAURI__!.invoke<boolean>('check_admin_privileges');
+    return invoke<boolean>('check_admin_privileges');
   }
   return webElevatedAdmin;
+}
+
+export async function syncCloseToTray(enabled: boolean): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke('set_close_to_tray', { enabled }).catch(() => {});
+  }
 }
 
 export function setWebAdminPreviewState(isAdmin: boolean) {
@@ -92,7 +92,7 @@ export function setWebAdminPreviewState(isAdmin: boolean) {
 
 export async function restartAsAdmin(): Promise<void> {
   if (isTauriRuntime()) {
-    await window.__TAURI__!.invoke('restart_as_admin');
+    await invoke('restart_as_admin');
     return;
   }
   webElevatedAdmin = true;
@@ -107,7 +107,29 @@ export async function startTunnel(
   settings: TunnelSettings
 ): Promise<string> {
   if (isTauriRuntime()) {
-    return window.__TAURI__!.invoke<string>('start_tunnel', { proxy, settings });
+    return invoke<string>('start_tunnel', {
+      proxy: {
+        id: proxy.id,
+        name: proxy.name,
+        protocol: proxy.protocol,
+        host: proxy.host.trim(),
+        port: Number(proxy.port),
+        username: proxy.username?.trim() || null,
+        password: proxy.password || null,
+      },
+      settings: {
+        mode: settings.mode,
+        dnsProvider: settings.dnsProvider,
+        customDns: settings.customDns,
+        mtu: Number(settings.mtu) || 1400,
+        ipv6Block: settings.ipv6Block,
+        quicBlock: settings.quicBlock,
+        killSwitch: settings.killSwitch,
+        closeToTray: settings.closeToTray,
+        splitTunnelMode: settings.splitTunnelMode,
+        splitTunnelApps: settings.splitTunnelApps,
+      },
+    });
   }
 
   if (settings.mode === 'tun' && !webElevatedAdmin) {
@@ -116,7 +138,6 @@ export async function startTunnel(
     );
   }
 
-  // Verify real TCP socket connectivity to the chosen proxy first
   const check = await testProxyLatency(proxy);
   if (!check.success) {
     throw new Error(check.error || 'Не удалось установить соединение с прокси-сервером');
@@ -158,7 +179,6 @@ export async function startTunnel(
     );
   }
 
-  // Deterministic telemetry stream driven by active session ticks
   let tick = 0;
   webTelemetryTimer = setInterval(() => {
     tick += 1;
@@ -184,7 +204,7 @@ export async function startTunnel(
 
 export async function stopTunnel(): Promise<string> {
   if (isTauriRuntime()) {
-    return window.__TAURI__!.invoke<string>('stop_tunnel');
+    return invoke<string>('stop_tunnel');
   }
 
   if (webTelemetryTimer) {
@@ -218,7 +238,26 @@ export async function stopTunnel(): Promise<string> {
 
 export async function testProxyLatency(proxy: ProxyConfig): Promise<LatencyResult> {
   if (isTauriRuntime()) {
-    return window.__TAURI__!.invoke<LatencyResult>('test_proxy_latency', { proxy });
+    try {
+      return await invoke<LatencyResult>('test_proxy_latency', {
+        proxy: {
+          id: proxy.id,
+          name: proxy.name,
+          protocol: proxy.protocol,
+          host: proxy.host.trim(),
+          port: Number(proxy.port),
+          username: proxy.username?.trim() || null,
+          password: proxy.password || null,
+        },
+      });
+    } catch (err: any) {
+      return {
+        success: false,
+        latencyMs: null,
+        error: String(err?.message || err || 'Ошибка IPC test_proxy_latency'),
+        authVerified: false,
+      };
+    }
   }
 
   try {
@@ -227,7 +266,8 @@ export async function testProxyLatency(proxy: ProxyConfig): Promise<LatencyResul
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(proxy),
     });
-    if (res.ok) {
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
       return (await res.json()) as LatencyResult;
     }
   } catch (err: any) {
@@ -249,12 +289,22 @@ export async function testProxyLatency(proxy: ProxyConfig): Promise<LatencyResul
 
 export async function fetchExternalIp(): Promise<ExternalIpInfo> {
   if (isTauriRuntime()) {
-    return window.__TAURI__!.invoke<ExternalIpInfo>('fetch_external_ip');
+    try {
+      return await invoke<ExternalIpInfo>('fetch_external_ip');
+    } catch {
+      return {
+        ip: 'Неизвестно',
+        country: '',
+        city: '',
+        isp: '',
+      };
+    }
   }
 
   try {
     const res = await fetch('/api/ip');
-    if (res.ok) {
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
       return (await res.json()) as ExternalIpInfo;
     }
   } catch {
@@ -271,7 +321,7 @@ export async function fetchExternalIp(): Promise<ExternalIpInfo> {
 
 export async function listRunningProcesses(): Promise<ProcessItem[]> {
   if (isTauriRuntime()) {
-    return window.__TAURI__!.invoke<ProcessItem[]>('list_running_processes');
+    return invoke<ProcessItem[]>('list_running_processes');
   }
 
   return [
@@ -286,9 +336,25 @@ export async function listRunningProcesses(): Promise<ProcessItem[]> {
   ];
 }
 
+export async function pickExeFileNative(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const selected = await openNativeDialog({
+      multiple: false,
+      filters: [{ name: 'Windows Executable', extensions: ['exe'] }],
+    });
+    if (typeof selected === 'string') {
+      return selected;
+    }
+  } catch {
+    // fallback
+  }
+  return null;
+}
+
 export async function runSystemDiagnostics(): Promise<DiagnosticsReport> {
   if (isTauriRuntime()) {
-    return window.__TAURI__!.invoke<DiagnosticsReport>('run_system_diagnostics');
+    return invoke<DiagnosticsReport>('run_system_diagnostics');
   }
 
   return {
@@ -304,7 +370,7 @@ export async function runSystemDiagnostics(): Promise<DiagnosticsReport> {
 
 export async function checkGithubUpdates(repo: string): Promise<GithubReleaseInfo> {
   if (isTauriRuntime()) {
-    return window.__TAURI__!.invoke<GithubReleaseInfo>('check_github_updates', { repo });
+    return invoke<GithubReleaseInfo>('check_github_updates', { repo });
   }
 
   const res = await fetch(`/api/github/releases?repo=${encodeURIComponent(repo)}`);
@@ -319,7 +385,7 @@ export async function downloadAndInstallUpdate(
   assetName: string
 ): Promise<string> {
   if (isTauriRuntime()) {
-    return window.__TAURI__!.invoke<string>('download_and_install_update', {
+    return invoke<string>('download_and_install_update', {
       downloadUrl,
       assetName,
     });
@@ -329,25 +395,34 @@ export async function downloadAndInstallUpdate(
   return assetName;
 }
 
-export async function windowMinimize() {
-  if (isTauriRuntime() && window.__TAURI__?.window) {
-    await window.__TAURI__.window.appWindow.minimize();
+export async function windowMinimize(): Promise<void> {
+  if (isTauriRuntime()) {
+    await appWindow.minimize();
   }
 }
 
-export async function windowToggleMaximize() {
-  if (isTauriRuntime() && window.__TAURI__?.window) {
-    await window.__TAURI__.window.appWindow.toggleMaximize();
+export async function windowToggleMaximize(): Promise<boolean> {
+  if (isTauriRuntime()) {
+    await appWindow.toggleMaximize();
+    return appWindow.isMaximized();
   }
+  return false;
 }
 
-export async function windowCloseOrHide(closeToTray: boolean) {
-  if (isTauriRuntime() && window.__TAURI__?.window) {
+export async function windowIsMaximized(): Promise<boolean> {
+  if (isTauriRuntime()) {
+    return appWindow.isMaximized();
+  }
+  return false;
+}
+
+export async function windowCloseOrHide(closeToTray: boolean): Promise<void> {
+  if (isTauriRuntime()) {
     if (closeToTray) {
-      await window.__TAURI__.window.appWindow.hide();
+      await appWindow.hide();
     } else {
-      await stopTunnel();
-      await window.__TAURI__.window.appWindow.close();
+      await invoke('stop_tunnel').catch(() => {});
+      await appWindow.close();
     }
   }
 }

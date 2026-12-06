@@ -7,7 +7,11 @@ import {
   TunnelSettings,
 } from '../types';
 import { getTranslation } from '../i18n';
-import { listRunningProcesses } from '../utils/tauriBridge';
+import {
+  isTauriRuntime,
+  listRunningProcesses,
+  pickExeFileNative,
+} from '../utils/tauriBridge';
 
 interface SplitTunnelViewProps {
   language: Language;
@@ -62,6 +66,17 @@ export const SplitTunnelView: React.FC<SplitTunnelViewProps> = ({
     setRunningProcesses(list);
     setSearchFilter('');
     setIsModalOpen(true);
+  };
+
+  const handleBrowseExe = async () => {
+    if (isTauriRuntime()) {
+      const selectedPath = await pickExeFileNative();
+      if (selectedPath) {
+        addAppToSplitList(selectedPath);
+      }
+      return;
+    }
+    fileInputRef.current?.click();
   };
 
   const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -168,7 +183,7 @@ export const SplitTunnelView: React.FC<SplitTunnelViewProps> = ({
 
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={handleBrowseExe}
             className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap h-9.5"
           >
             <FolderOpen className="w-3.5 h-3.5" />

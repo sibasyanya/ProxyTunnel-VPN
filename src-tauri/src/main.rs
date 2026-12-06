@@ -196,6 +196,12 @@ fn check_admin_privileges() -> bool {
 }
 
 #[tauri::command]
+fn set_close_to_tray(app: AppHandle, enabled: bool) {
+    let state = app.state::<AppState>();
+    state.close_to_tray.store(enabled, Ordering::SeqCst);
+}
+
+#[tauri::command]
 fn restart_as_admin(app: AppHandle) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -849,11 +855,19 @@ async fn start_tunnel(
             .spawn()
             .map_err(|e| format!("Ошибка запуска sing-box.exe: {}", e))?;
 
+        let startup_errors = Arc::new(Mutex::new(Vec::<String>::new()));
+
         if let Some(stdout) = child.stdout.take() {
             let app_clone = app.clone();
+            let err_buf = startup_errors.clone();
             std::thread::spawn(move || {
                 let reader = BufReader::new(stdout);
                 for line in reader.lines().map_while(Result::ok) {
+                    if let Ok(mut buf) = err_buf.lock() {
+                        if buf.len() < 20 {
+                            buf.push(line.clone());
+                        }
+                    }
                     emit_log(&app_clone, "info", &line);
                 }
             });
@@ -861,12 +875,36 @@ async fn start_tunnel(
 
         if let Some(stderr) = child.stderr.take() {
             let app_clone = app.clone();
+            let err_buf = startup_errors.clone();
             std::thread::spawn(move || {
                 let reader = BufReader::new(stderr);
                 for line in reader.lines().map_while(Result::ok) {
-                    emit_log(&app_clone, "info", &line);
+                    if let Ok(mut buf) = err_buf.lock() {
+                        if buf.len() < 20 {
+                            buf.push(line.clone());
+                        }
+                    }
+                    emit_log(&app_clone, "error", &line);
                 }
             });
+        }
+
+        // Wait briefly and verify sing-box.exe did not exit immediately with a config/Wintun error
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        if let Ok(Some(exit_status)) = child.try_wait() {
+            let details = startup_errors
+                .lock()
+                .map(|b| b.join(" | "))
+                .unwrap_or_default();
+            return Err(format!(
+                "sing-box.exe завершился сразу после запуска (код {}): {}",
+                exit_status,
+                if details.is_empty() {
+                    "проверьте журнал событий"
+                } else {
+                    &details
+                }
+            ));
         }
 
         {
@@ -1173,7 +1211,10 @@ async fn test_proxy_latency(proxy: ProxyConfig) -> Result<LatencyResult, String>
 
             let _ = stream.write_all(&auth_buf).await;
             let mut auth_resp = [0u8; 2];
-            if stream.read_exact(&mut auth_resp).await.is_err() || auth_resp[1] != 0x00 {
+            let auth_read =
+                tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut auth_resp))
+                    .await;
+            if !matches!(auth_read, Ok(Ok(_))) || auth_resp[1] != 0x00 {
                 return Ok(LatencyResult {
                     success: false,
                     latency_ms: None,
@@ -1461,6 +1502,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             check_admin_privileges,
+            set_close_to_tray,
             restart_as_admin,
             start_tunnel,
             stop_tunnel,

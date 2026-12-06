@@ -25,6 +25,7 @@ import {
   formatBytes,
   formatSpeed,
 } from '../utils/singboxConfig';
+import { isTauriRuntime } from '../utils/tauriBridge';
 
 interface DashboardViewProps {
   language: Language;
@@ -142,13 +143,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </h1>
 
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onToggleAdminPreview}
-            className="px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out whitespace-nowrap"
-          >
-            {isAdmin ? t.status.simulateNoAdmin : t.status.adminActive}
-          </button>
+          {!isTauriRuntime() && (
+            <button
+              type="button"
+              onClick={onToggleAdminPreview}
+              className="px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out whitespace-nowrap"
+            >
+              {isAdmin ? t.status.simulateNoAdmin : t.status.adminActive}
+            </button>
+          )}
 
           {!isAdmin && (
             <button

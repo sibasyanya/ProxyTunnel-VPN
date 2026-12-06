@@ -1,9 +1,10 @@
-import React from 'react';
-import { Minus, Square, X, Sun, Moon, Shield } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Minus, Square, Copy, X, Sun, Moon, Shield } from 'lucide-react';
 import { Language, ThemeMode, TunnelMode } from '../types';
 import { getTranslation } from '../i18n';
 import {
   windowCloseOrHide,
+  windowIsMaximized,
   windowMinimize,
   windowToggleMaximize,
 } from '../utils/tauriBridge';
@@ -30,6 +31,18 @@ export const WindowHeader: React.FC<WindowHeaderProps> = ({
   closeToTray,
 }) => {
   const t = getTranslation(language);
+  const [isMaximized, setIsMaximized] = useState(false);
+
+  useEffect(() => {
+    windowIsMaximized()
+      .then(setIsMaximized)
+      .catch(() => {});
+  }, []);
+
+  const handleToggleMaximize = async () => {
+    const next = await windowToggleMaximize();
+    setIsMaximized(next);
+  };
 
   const statusText = isConnecting
     ? t.status.connecting
@@ -38,37 +51,38 @@ export const WindowHeader: React.FC<WindowHeaderProps> = ({
     : t.status.disconnected;
 
   return (
-    <header
-      data-tauri-drag-region
-      className="h-12 px-4 flex items-center justify-between gap-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 select-none shrink-0"
-    >
-      {/* Zone 1: Brand Title */}
-      <div className="flex items-center gap-2 shrink-0" data-tauri-drag-region>
-        <Shield className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-        <span className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-          {t.appName}
-        </span>
-      </div>
-
-      {/* Zone 2: Connection Status Indicator (clean unboxed metadata) */}
+    <header className="h-12 px-4 flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 select-none shrink-0">
+      {/* Zone 1 + Zone 2: Draggable titlebar region (double-click toggles maximize) */}
       <div
-        className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap shrink-0"
         data-tauri-drag-region
+        onDoubleClick={handleToggleMaximize}
+        className="flex-1 h-full flex items-center justify-between gap-8 min-w-0"
       >
-        <span
-          aria-hidden="true"
-          className={`w-2 h-2 rounded-full ${
-            isConnecting
-              ? 'bg-amber-500 animate-pulse'
-              : isConnected
-              ? 'bg-emerald-600 dark:bg-emerald-500'
-              : 'bg-slate-400 dark:bg-slate-600'
-          }`}
-        />
-        <span>{statusText}</span>
+        <div className="flex items-center gap-2 shrink-0 pointer-events-none">
+          <Shield className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+          <span className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+            {t.appName}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap shrink-0 pointer-events-none">
+          <span
+            aria-hidden="true"
+            className={`w-2 h-2 rounded-full ${
+              isConnecting
+                ? 'bg-amber-500 animate-pulse'
+                : isConnected
+                ? 'bg-emerald-600 dark:bg-emerald-500'
+                : 'bg-slate-400 dark:bg-slate-600'
+            }`}
+          />
+          <span>{statusText}</span>
+        </div>
+
+        <div className="w-4 shrink-0 pointer-events-none" aria-hidden="true" />
       </div>
 
-      {/* Zone 3: Language, Theme & Frameless Window Controls */}
+      {/* Zone 3: Language, Theme & Frameless Window Controls (outside drag region so clicks always register) */}
       <div className="flex items-center gap-2 shrink-0">
         <button
           type="button"
@@ -93,6 +107,7 @@ export const WindowHeader: React.FC<WindowHeaderProps> = ({
         <button
           type="button"
           onClick={() => windowMinimize()}
+          title={language === 'ru' ? 'Свернуть окно' : 'Minimize'}
           aria-label={language === 'ru' ? 'Свернуть окно' : 'Minimize window'}
           className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out"
         >
@@ -101,16 +116,38 @@ export const WindowHeader: React.FC<WindowHeaderProps> = ({
 
         <button
           type="button"
-          onClick={() => windowToggleMaximize()}
+          onClick={handleToggleMaximize}
+          title={
+            isMaximized
+              ? language === 'ru'
+                ? 'Восстановить размер'
+                : 'Restore'
+              : language === 'ru'
+              ? 'Развернуть окно'
+              : 'Maximize'
+          }
           aria-label={language === 'ru' ? 'Развернуть окно' : 'Maximize window'}
           className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out"
         >
-          <Square className="w-3.5 h-3.5" />
+          {isMaximized ? (
+            <Copy className="w-3.5 h-3.5" />
+          ) : (
+            <Square className="w-3.5 h-3.5" />
+          )}
         </button>
 
         <button
           type="button"
           onClick={() => windowCloseOrHide(closeToTray)}
+          title={
+            closeToTray
+              ? language === 'ru'
+                ? 'Свернуть в системный трей'
+                : 'Minimize to system tray'
+              : language === 'ru'
+              ? 'Закрыть приложение'
+              : 'Close application'
+          }
           aria-label={language === 'ru' ? 'Закрыть окно' : 'Close window'}
           className="p-1.5 rounded text-slate-500 hover:text-white hover:bg-red-600 dark:text-slate-400 dark:hover:text-white dark:hover:bg-red-600 transition-colors duration-150 ease-out"
         >

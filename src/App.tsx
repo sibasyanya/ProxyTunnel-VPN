@@ -14,12 +14,15 @@ import {
 import {
   checkAdminPrivileges,
   fetchExternalIp,
+  isTauriRuntime,
   restartAsAdmin,
   setWebAdminPreviewState,
   startTunnel,
   stopTunnel,
+  subscribeTrayStopped,
   subscribeTunnelLogs,
   subscribeTunnelStats,
+  syncCloseToTray,
   testProxyLatency,
 } from './utils/tauriBridge';
 import { WindowHeader } from './components/WindowHeader';
@@ -172,6 +175,7 @@ export default function App() {
 
   useEffect(() => {
     localStorage.setItem('proxytunnel_settings', JSON.stringify(settings));
+    syncCloseToTray(settings.closeToTray);
   }, [settings]);
 
   const refreshExternalIp = async () => {
@@ -184,13 +188,12 @@ export default function App() {
     }
   };
 
-  const handleTestProxyById = async (id: string) => {
-    const target = proxies.find((p) => p.id === id);
-    if (!target) return;
-
+  const runProxySocketTest = async (target: ProxyConfig) => {
     setProxies((prev) =>
       prev.map((p) =>
-        p.id === id ? { ...p, lastCheckStatus: 'checking', lastError: null } : p
+        p.id === target.id
+          ? { ...p, lastCheckStatus: 'checking', lastError: null }
+          : p
       )
     );
 
@@ -198,7 +201,7 @@ export default function App() {
 
     setProxies((prev) =>
       prev.map((p) =>
-        p.id === id
+        p.id === target.id
           ? {
               ...p,
               lastCheckStatus: res.success ? 'online' : 'error',
@@ -220,6 +223,12 @@ export default function App() {
     }
   };
 
+  const handleTestProxyById = async (id: string) => {
+    const target = proxies.find((p) => p.id === id);
+    if (!target) return;
+    await runProxySocketTest(target);
+  };
+
   const handleTestAllProxies = async () => {
     for (const p of proxies) {
       await handleTestProxyById(p.id);
@@ -228,11 +237,20 @@ export default function App() {
 
   useEffect(() => {
     checkAdminPrivileges().then(setIsAdmin);
+    syncCloseToTray(settings.closeToTray);
     refreshExternalIp();
-    handleTestProxyById(selectedProxyId);
+
+    const initialSelected = proxies.find((p) => p.id === selectedProxyId);
+    if (
+      initialSelected &&
+      (!isTauriRuntime() || initialSelected.host !== '127.0.0.1')
+    ) {
+      runProxySocketTest(initialSelected);
+    }
 
     let unsubLogs: (() => void) | null = null;
     let unsubStats: (() => void) | null = null;
+    let unsubTray: (() => void) | null = null;
 
     subscribeTunnelLogs((entry) => {
       appendLog(entry.level, entry.message);
@@ -254,9 +272,19 @@ export default function App() {
       unsubStats = fn;
     });
 
+    subscribeTrayStopped(() => {
+      setIsConnected(false);
+      setTrafficHistory(createInitialTrafficHistory());
+      appendLog('info', 'Туннель остановлен из системного трея Windows');
+      refreshExternalIp();
+    }).then((fn) => {
+      unsubTray = fn;
+    });
+
     return () => {
       if (unsubLogs) unsubLogs();
       if (unsubStats) unsubStats();
+      if (unsubTray) unsubTray();
     };
   }, []);
 
@@ -327,7 +355,7 @@ export default function App() {
       return [...prev, savedProxy];
     });
     setSelectedProxyId(savedProxy.id);
-    setTimeout(() => handleTestProxyById(savedProxy.id), 50);
+    setTimeout(() => runProxySocketTest(savedProxy), 50);
   };
 
   const handleDeleteProxy = (id: string) => {
