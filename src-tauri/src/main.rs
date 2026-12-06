@@ -26,7 +26,8 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-pub const APP_VERSION: &str = "1.2.0";
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const OFFICIAL_GITHUB_REPO: &str = "sibasyanya/ProxyTunnel-VPN";
 const LOCAL_BRIDGE_ADDR: &str = "127.0.0.1:10800";
 const CLASH_API_ADDR: &str = "127.0.0.1:19090";
 
@@ -1325,7 +1326,10 @@ async fn test_proxy_latency(proxy: ProxyConfig) -> Result<LatencyResult, String>
 
 async fn fetch_ip_over_proxy(proxy: &ProxyConfig) -> Result<Value, String> {
     let mut stream = connect_upstream(proxy, "ipwho.is", 80).await?;
-    let req = "GET / HTTP/1.1\r\nHost: ipwho.is\r\nUser-Agent: ProxyTunnel/1.2.0\r\nAccept: application/json\r\nConnection: close\r\n\r\n";
+    let req = format!(
+        "GET / HTTP/1.1\r\nHost: ipwho.is\r\nUser-Agent: ProxyTunnel/{}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        APP_VERSION
+    );
     stream
         .write_all(req.as_bytes())
         .await
@@ -1463,27 +1467,118 @@ fn run_system_diagnostics(app: AppHandle) -> DiagnosticsReport {
     }
 }
 
+fn normalize_github_repo(input: &str) -> String {
+    let trimmed = input.trim().trim_end_matches('/');
+    let without_proto = trimmed
+        .strip_prefix("https://github.com/")
+        .or_else(|| trimmed.strip_prefix("http://github.com/"))
+        .or_else(|| trimmed.strip_prefix("github.com/"))
+        .unwrap_or(trimmed);
+    let cleaned = without_proto
+        .trim_end_matches(".git")
+        .trim_matches('/');
+    let parts: Vec<&str> = cleaned.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.len() >= 2 {
+        format!("{}/{}", parts[0], parts[1])
+    } else {
+        OFFICIAL_GITHUB_REPO.to_string()
+    }
+}
+
+fn parse_semver(version: &str) -> (u64, u64, u64) {
+    let clean = version
+        .trim()
+        .trim_start_matches('v')
+        .split('-')
+        .next()
+        .unwrap_or("0.0.0");
+    let mut parts = clean.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    let major = parts.next().unwrap_or(0);
+    let minor = parts.next().unwrap_or(0);
+    let patch = parts.next().unwrap_or(0);
+    (major, minor, patch)
+}
+
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    parse_semver(latest) > parse_semver(current)
+}
+
 #[tauri::command]
-async fn check_github_updates(repo: String) -> Result<GithubReleaseInfo, String> {
-    let url = format!("https://api.github.com/repos/{}/releases/latest", repo.trim());
+fn save_text_file(path: String, content: String) -> Result<String, String> {
+    let clean_path = path.trim();
+    if clean_path.is_empty() {
+        return Err("Не указан путь для сохранения файла".to_string());
+    }
+    fs::write(clean_path, content)
+        .map_err(|e| format!("Не удалось сохранить файл: {}", e))?;
+    Ok(clean_path.to_string())
+}
+
+#[tauri::command]
+async fn check_github_updates(repo: Option<String>) -> Result<GithubReleaseInfo, String> {
+    let normalized_repo = match repo {
+        Some(r) if !r.trim().is_empty() => normalize_github_repo(&r),
+        _ => OFFICIAL_GITHUB_REPO.to_string(),
+    };
+
     let client = reqwest::Client::builder()
-        .user_agent("ProxyTunnel-Windows-Client/1.2.0")
-        .timeout(Duration::from_secs(8))
+        .user_agent(format!("ProxyTunnel-Windows-Client/{}", APP_VERSION))
+        .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())?;
 
+    let latest_url = format!(
+        "https://api.github.com/repos/{}/releases/latest",
+        normalized_repo
+    );
+
     let resp = client
-        .get(&url)
+        .get(&latest_url)
+        .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .map_err(|e| format!("Ошибка запроса к GitHub API: {}", e))?;
+        .map_err(|e| format!("Не удалось связаться с GitHub: {}", e))?;
 
-    if !resp.status().is_success() {
+    let release_json: Value = if resp.status().is_success() {
+        resp.json().await.map_err(|e| e.to_string())?
+    } else if resp.status().as_u16() == 404 {
+        let list_url = format!(
+            "https://api.github.com/repos/{}/releases?per_page=1",
+            normalized_repo
+        );
+        let list_resp = client
+            .get(&list_url)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+            .map_err(|e| format!("Не удалось связаться с GitHub: {}", e))?;
+
+        if list_resp.status().is_success() {
+            let arr: Value = list_resp.json().await.map_err(|e| e.to_string())?;
+            if let Some(first) = arr.as_array().and_then(|a| a.first()) {
+                first.clone()
+            } else {
+                return Err(format!(
+                    "В репозитории {} пока нет опубликованных релизов",
+                    normalized_repo
+                ));
+            }
+        } else {
+            return Err(format!(
+                "Репозиторий {} недоступен (статус 404): сделайте репозиторий публичным в настройках GitHub и опубликуйте релиз",
+                normalized_repo
+            ));
+        }
+    } else if resp.status().as_u16() == 403 {
+        return Err(
+            "Превышен лимит запросов GitHub API (403). Повторите попытку через несколько минут."
+                .to_string(),
+        );
+    } else {
         return Err(format!("GitHub API вернул статус {}", resp.status()));
-    }
+    };
 
-    let data: Value = resp.json().await.map_err(|e| e.to_string())?;
-    let tag_name = data["tag_name"]
+    let tag_name = release_json["tag_name"]
         .as_str()
         .unwrap_or(APP_VERSION)
         .trim_start_matches('v')
@@ -1492,10 +1587,11 @@ async fn check_github_updates(repo: String) -> Result<GithubReleaseInfo, String>
     let mut download_url = String::new();
     let mut asset_name = String::new();
 
-    if let Some(assets) = data["assets"].as_array() {
+    if let Some(assets) = release_json["assets"].as_array() {
+        // Prefer NSIS .exe setup installer, fall back to .msi
         for asset in assets {
             let name = asset["name"].as_str().unwrap_or("");
-            if name.ends_with(".exe") || name.ends_with(".msi") {
+            if name.ends_with(".exe") {
                 asset_name = name.to_string();
                 download_url = asset["browser_download_url"]
                     .as_str()
@@ -1504,18 +1600,34 @@ async fn check_github_updates(repo: String) -> Result<GithubReleaseInfo, String>
                 break;
             }
         }
+        if download_url.is_empty() {
+            for asset in assets {
+                let name = asset["name"].as_str().unwrap_or("");
+                if name.ends_with(".msi") {
+                    asset_name = name.to_string();
+                    download_url = asset["browser_download_url"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string();
+                    break;
+                }
+            }
+        }
     }
 
-    let has_update = tag_name != APP_VERSION;
+    let has_update = is_newer_version(&tag_name, APP_VERSION);
 
     Ok(GithubReleaseInfo {
         current_version: APP_VERSION.to_string(),
         latest_version: tag_name,
         has_update,
-        release_notes: data["body"].as_str().unwrap_or("").to_string(),
+        release_notes: release_json["body"].as_str().unwrap_or("").to_string(),
         download_url,
         asset_name,
-        published_at: data["published_at"].as_str().unwrap_or("").to_string(),
+        published_at: release_json["published_at"]
+            .as_str()
+            .unwrap_or("")
+            .to_string(),
     })
 }
 
@@ -1530,7 +1642,7 @@ async fn download_and_install_update(
     }
 
     let client = reqwest::Client::builder()
-        .user_agent("ProxyTunnel-Windows-Client/1.2.0")
+        .user_agent(format!("ProxyTunnel-Windows-Client/{}", APP_VERSION))
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -1539,6 +1651,13 @@ async fn download_and_install_update(
         .send()
         .await
         .map_err(|e| format!("Ошибка загрузки обновления: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Не удалось скачать установщик (статус {})",
+            resp.status()
+        ));
+    }
 
     let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
     let target_path = env::temp_dir().join(&asset_name);
@@ -1636,6 +1755,7 @@ fn main() {
             fetch_external_ip,
             list_running_processes,
             run_system_diagnostics,
+            save_text_file,
             check_github_updates,
             download_and_install_update
         ])

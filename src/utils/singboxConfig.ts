@@ -263,3 +263,70 @@ export function validateProxyForm(input: {
   }
   return { valid: true };
 }
+
+export function formatLogsForExport(
+  logs: Array<{ time: string; level: string; message: string }>,
+  meta: {
+    appVersion: string;
+    mode: string;
+    dns: string;
+    proxyLabel: string;
+    exportedAt?: string;
+  }
+): string {
+  const exportedAt = meta.exportedAt || new Date().toISOString();
+  const header = [
+    `ProxyTunnel v${meta.appVersion} Event Log`,
+    `Exported: ${exportedAt}`,
+    `Mode: ${meta.mode}`,
+    `DNS: ${meta.dns}`,
+    `Server: ${meta.proxyLabel}`,
+    '------------------------------------------------------------',
+  ];
+
+  const lines =
+    logs.length === 0
+      ? ['(Журнал пуст)']
+      : logs.map(
+          (entry) =>
+            `[${entry.time}] [${entry.level.toUpperCase()}] ${entry.message}`
+        );
+
+  return [...header, ...lines].join('\n') + '\n';
+}
+
+export function compareSemver(latest: string, current: string): number {
+  const parse = (v: string) =>
+    v
+      .trim()
+      .replace(/^v/i, '')
+      .split('-')[0]
+      .split('.')
+      .map((part) => Number.parseInt(part, 10) || 0);
+
+  const a = parse(latest);
+  const b = parse(current);
+  for (let i = 0; i < 3; i++) {
+    const av = a[i] || 0;
+    const bv = b[i] || 0;
+    if (av !== bv) return av > bv ? 1 : -1;
+  }
+  return 0;
+}
+
+export function normalizeGithubRepo(
+  input: string,
+  fallback = 'sibasyanya/ProxyTunnel-VPN'
+): string {
+  const cleaned = input
+    .trim()
+    .replace(/^https?:\/\/github\.com\//i, '')
+    .replace(/^github\.com\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '');
+  const parts = cleaned.split('/').filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0]}/${parts[1]}`;
+  }
+  return fallback;
+}

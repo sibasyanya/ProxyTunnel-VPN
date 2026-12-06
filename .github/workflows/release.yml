@@ -162,6 +162,45 @@ jobs:
           Write-Host "Verified resources contents:"
           Get-ChildItem -Path $resDir
 
+      - name: Compute and synchronize build version (SemVer)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $baseParts = $pkg.version.Split(".")
+          $major = $baseParts[0]
+          $minor = $baseParts[1]
+
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)$') {
+            $newVersion = $Matches[1]
+          } else {
+            $newVersion = "$major.$minor.$env:GITHUB_RUN_NUMBER"
+          }
+
+          Write-Host "Synchronizing application version to $newVersion ..."
+
+          # 1. package.json
+          $pkgRaw = Get-Content package.json -Raw
+          $pkgRaw = $pkgRaw -replace '"version"\s*:\s*"[^"]+"', "`"version`": `"$newVersion`""
+          Set-Content -Path package.json -Value $pkgRaw -NoNewline
+
+          # 2. src-tauri/tauri.conf.json
+          $tauriRaw = Get-Content src-tauri/tauri.conf.json -Raw
+          $tauriRaw = $tauriRaw -replace '("package"\s*:\s*\{[\s\S]*?"version"\s*:\s*)"[^"]+"', "`$1`"$newVersion`""
+          Set-Content -Path src-tauri/tauri.conf.json -Value $tauriRaw -NoNewline
+
+          # 3. src-tauri/Cargo.toml
+          $cargoRaw = Get-Content src-tauri/Cargo.toml -Raw
+          $cargoRaw = $cargoRaw -replace '(?m)^version\s*=\s*"[^"]+"', "version = `"$newVersion`""
+          Set-Content -Path src-tauri/Cargo.toml -Value $cargoRaw -NoNewline
+
+          # 4. src/types.ts
+          $typesRaw = Get-Content src/types.ts -Raw
+          $typesRaw = $typesRaw -replace "export const APP_VERSION = '[^']+';", "export const APP_VERSION = '$newVersion';"
+          Set-Content -Path src/types.ts -Value $typesRaw -NoNewline
+
+          Write-Host "Build version set to v$newVersion"
+
       - name: Clean existing release for same version (prevents duplicate asset 422 error)
         shell: pwsh
         env:

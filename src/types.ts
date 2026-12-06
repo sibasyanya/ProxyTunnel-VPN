@@ -6,7 +6,8 @@ export type Language = 'ru' | 'en';
 export type ThemeMode = 'dark' | 'light';
 export type NavTab = 'dashboard' | 'proxies' | 'split_tunnel' | 'diagnostics' | 'settings';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
+export const OFFICIAL_GITHUB_REPO = 'sibasyanya/ProxyTunnel-VPN';
 
 export interface ProxyConfig {
   id: string;

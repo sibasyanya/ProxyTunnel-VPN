@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildSingboxConfigJson,
+  compareSemver,
   formatBytes,
+  formatLogsForExport,
   formatSpeed,
+  normalizeGithubRepo,
   validateProxyForm,
 } from './singboxConfig';
 import { ProxyConfig, TunnelSettings } from '../types';
@@ -29,7 +32,7 @@ const sampleSettings: TunnelSettings = {
   closeToTray: true,
   splitTunnelMode: 'blacklist',
   splitTunnelApps: ['discord.exe', 'steam.exe'],
-  githubRepo: 'proxytunnel/proxytunnel-windows',
+  githubRepo: 'sibasyanya/ProxyTunnel-VPN',
 };
 
 test('sing-box v1.12+ DNS uses type + server without deprecated address field', () => {
@@ -121,4 +124,42 @@ test('validateProxyForm catches invalid hosts and ports', () => {
   assert.equal(validateProxyForm({ name: 'Local', host: 'bad host', port: 1080 }).valid, false);
   assert.equal(validateProxyForm({ name: 'Local', host: '127.0.0.1', port: 70000 }).valid, false);
   assert.equal(validateProxyForm({ name: 'Local', host: '127.0.0.1', port: 1080 }).valid, true);
+});
+
+test('formatLogsForExport includes metadata header and formatted entries', () => {
+  const output = formatLogsForExport(
+    [
+      { time: '12:00:01', level: 'info', message: 'TUN started' },
+      { time: '12:00:05', level: 'error', message: 'Timeout' },
+    ],
+    {
+      appVersion: '1.3.0',
+      mode: 'tun',
+      dns: 'https://1.1.1.1 (Cloudflare)',
+      proxyLabel: 'USA_1 (SOCKS5 104.164.237.34:18141)',
+      exportedAt: '2026-12-06T12:00:00.000Z',
+    }
+  );
+  assert.match(output, /ProxyTunnel v1\.3\.0 Event Log/);
+  assert.match(output, /\[12:00:01\] \[INFO\] TUN started/);
+  assert.match(output, /\[12:00:05\] \[ERROR\] Timeout/);
+});
+
+test('compareSemver compares major, minor, and patch numbers accurately', () => {
+  assert.equal(compareSemver('v1.3.1', '1.3.0'), 1);
+  assert.equal(compareSemver('1.3.10', '1.3.2'), 1);
+  assert.equal(compareSemver('1.3.0', 'v1.3.0'), 0);
+  assert.equal(compareSemver('1.2.9', '1.3.0'), -1);
+});
+
+test('normalizeGithubRepo parses full URLs and owner/repo strings', () => {
+  assert.equal(
+    normalizeGithubRepo('https://github.com/sibasyanya/ProxyTunnel-VPN/'),
+    'sibasyanya/ProxyTunnel-VPN'
+  );
+  assert.equal(
+    normalizeGithubRepo('sibasyanya/ProxyTunnel-VPN.git'),
+    'sibasyanya/ProxyTunnel-VPN'
+  );
+  assert.equal(normalizeGithubRepo('invalid'), 'sibasyanya/ProxyTunnel-VPN');
 });

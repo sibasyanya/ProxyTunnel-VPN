@@ -1,12 +1,13 @@
 import { invoke } from '@tauri-apps/api/tauri';
 import { listen } from '@tauri-apps/api/event';
 import { appWindow } from '@tauri-apps/api/window';
-import { open as openNativeDialog } from '@tauri-apps/api/dialog';
+import { open as openNativeDialog, save as saveNativeDialog } from '@tauri-apps/api/dialog';
 import {
   DiagnosticsReport,
   ExternalIpInfo,
   GithubReleaseInfo,
   LatencyResult,
+  OFFICIAL_GITHUB_REPO,
   ProcessItem,
   ProxyConfig,
   TunnelSettings,
@@ -368,14 +369,64 @@ export async function runSystemDiagnostics(): Promise<DiagnosticsReport> {
   };
 }
 
-export async function checkGithubUpdates(repo: string): Promise<GithubReleaseInfo> {
+export async function saveTextFile(
+  defaultFilename: string,
+  content: string,
+  filterName: string,
+  extensions: string[]
+): Promise<{ saved: boolean; path?: string }> {
   if (isTauriRuntime()) {
-    return invoke<GithubReleaseInfo>('check_github_updates', { repo });
+    const selectedPath = await saveNativeDialog({
+      defaultPath: defaultFilename,
+      filters: [{ name: filterName, extensions }],
+    });
+    if (!selectedPath) {
+      return { saved: false };
+    }
+    const savedPath = await invoke<string>('save_text_file', {
+      path: selectedPath,
+      content,
+    });
+    return { saved: true, path: savedPath };
   }
 
-  const res = await fetch(`/api/github/releases?repo=${encodeURIComponent(repo)}`);
+  const mime = extensions.includes('json')
+    ? 'application/json;charset=utf-8'
+    : 'text/plain;charset=utf-8';
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = defaultFilename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  return { saved: true, path: defaultFilename };
+}
+
+export async function checkGithubUpdates(
+  repo: string = OFFICIAL_GITHUB_REPO
+): Promise<GithubReleaseInfo> {
+  const targetRepo = repo.trim() || OFFICIAL_GITHUB_REPO;
+  if (isTauriRuntime()) {
+    return invoke<GithubReleaseInfo>('check_github_updates', {
+      repo: targetRepo,
+    });
+  }
+
+  const res = await fetch(
+    `/api/github/releases?repo=${encodeURIComponent(targetRepo)}`
+  );
   if (!res.ok) {
-    throw new Error(`GitHub API статус: ${res.status}`);
+    let serverErr = `GitHub API статус: ${res.status}`;
+    try {
+      const errBody = await res.json();
+      if (errBody?.error) serverErr = String(errBody.error);
+    } catch {
+      // ignore non-JSON body
+    }
+    throw new Error(serverErr);
   }
   return (await res.json()) as GithubReleaseInfo;
 }

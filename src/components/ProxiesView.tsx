@@ -11,6 +11,7 @@ import {
 import { Language, ProxyConfig, ProxyProtocol } from '../types';
 import { getTranslation } from '../i18n';
 import { validateProxyForm } from '../utils/singboxConfig';
+import { Tooltip } from './Tooltip';
 
 interface ProxiesViewProps {
   language: Language;
@@ -102,23 +103,27 @@ export const ProxiesView: React.FC<ProxiesViewProps> = ({
         </h1>
 
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onTestAllProxies}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Activity className="w-3.5 h-3.5" />
-            <span>{t.proxies.testAll}</span>
-          </button>
+          <Tooltip text={t.tooltips.testAllProxies} position="bottom" align="right">
+            <button
+              type="button"
+              onClick={onTestAllProxies}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>{t.proxies.testAll}</span>
+            </button>
+          </Tooltip>
 
-          <button
-            type="button"
-            onClick={openAddForm}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{t.proxies.addServer}</span>
-          </button>
+          <Tooltip text={t.tooltips.addProxy} position="bottom" align="right">
+            <button
+              type="button"
+              onClick={openAddForm}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{t.proxies.addServer}</span>
+            </button>
+          </Tooltip>
         </div>
       </div>
 
@@ -349,31 +354,37 @@ export const ProxiesView: React.FC<ProxiesViewProps> = ({
                   </button>
 
                   <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onTestSingleProxy(proxy.id)}
-                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out whitespace-nowrap"
-                    >
-                      {t.proxies.testBtn}
-                    </button>
+                    <Tooltip text={t.tooltips.testProxySocket} position="top" align="right">
+                      <button
+                        type="button"
+                        onClick={() => onTestSingleProxy(proxy.id)}
+                        className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out whitespace-nowrap"
+                      >
+                        {t.proxies.testBtn}
+                      </button>
+                    </Tooltip>
 
-                    <button
-                      type="button"
-                      onClick={() => openEditForm(proxy)}
-                      aria-label={`${t.proxies.editBtn} ${proxy.name}`}
-                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </button>
+                    <Tooltip text={t.tooltips.editProxy} position="top" align="right">
+                      <button
+                        type="button"
+                        onClick={() => openEditForm(proxy)}
+                        aria-label={`${t.proxies.editBtn} ${proxy.name}`}
+                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </button>
+                    </Tooltip>
 
-                    <button
-                      type="button"
-                      onClick={() => onDeleteProxy(proxy.id)}
-                      aria-label={`${t.proxies.deleteBtn} ${proxy.name}`}
-                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <Tooltip text={t.tooltips.deleteProxy} position="top" align="right">
+                      <button
+                        type="button"
+                        onClick={() => onDeleteProxy(proxy.id)}
+                        aria-label={`${t.proxies.deleteBtn} ${proxy.name}`}
+                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </Tooltip>
                   </div>
                 </div>
               </div>

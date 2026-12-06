@@ -8,6 +8,7 @@ import {
   windowMinimize,
   windowToggleMaximize,
 } from '../utils/tauriBridge';
+import { Tooltip } from './Tooltip';
 
 interface WindowHeaderProps {
   language: Language;
@@ -84,23 +85,27 @@ export const WindowHeader: React.FC<WindowHeaderProps> = ({
 
       {/* Zone 3: Language, Theme & Frameless Window Controls (outside drag region so clicks always register) */}
       <div className="flex items-center gap-2 shrink-0">
-        <button
-          type="button"
-          onClick={onToggleLanguage}
-          aria-label={language === 'ru' ? 'Switch language to English' : 'Переключить язык на русский'}
-          className="px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out whitespace-nowrap shrink-0"
-        >
-          {language === 'ru' ? 'RU' : 'EN'}
-        </button>
+        <Tooltip text={t.tooltips.toggleLanguage} position="bottom" align="right">
+          <button
+            type="button"
+            onClick={onToggleLanguage}
+            aria-label={language === 'ru' ? 'Switch language to English' : 'Переключить язык на русский'}
+            className="px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out whitespace-nowrap shrink-0"
+          >
+            {language === 'ru' ? 'RU' : 'EN'}
+          </button>
+        </Tooltip>
 
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          aria-label={theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'}
-          className="p-1.5 rounded border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out shrink-0"
-        >
-          {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-        </button>
+        <Tooltip text={t.tooltips.toggleTheme} position="bottom" align="right">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'}
+            className="p-1.5 rounded border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out shrink-0"
+          >
+            {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
+        </Tooltip>
 
         <div className="h-4 w-px bg-slate-200 dark:bg-slate-800 mx-1" aria-hidden="true" />
 

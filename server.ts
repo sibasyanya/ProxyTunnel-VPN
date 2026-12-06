@@ -277,23 +277,48 @@ async function startServer() {
   });
 
   app.get('/api/github/releases', async (req, res) => {
-    const repo = String(req.query.repo || 'proxytunnel/proxytunnel-windows');
+    const CURRENT_VER = '1.3.0';
+    const rawRepo = String(req.query.repo || 'sibasyanya/ProxyTunnel-VPN').trim();
+    const repo = rawRepo
+      .replace(/^https?:\/\/github\.com\//i, '')
+      .replace(/^github\.com\//i, '')
+      .replace(/\.git$/i, '')
+      .replace(/^\/+|\/+$/g, '') || 'sibasyanya/ProxyTunnel-VPN';
+
+    const parseVer = (v: string) => {
+      const parts = v.replace(/^v/i, '').split('-')[0].split('.').map((n) => Number(n) || 0);
+      return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
+    };
+    const isNewer = (latest: string, current: string) => {
+      const a = parseVer(latest);
+      const b = parseVer(current);
+      for (let i = 0; i < 3; i++) {
+        if (a[i] !== b[i]) return a[i] > b[i];
+      }
+      return false;
+    };
+
     try {
       const ghRes = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-        headers: { 'User-Agent': 'ProxyTunnel-Windows-Client/1.2.0' },
-        signal: AbortSignal.timeout(4500),
+        headers: {
+          'User-Agent': `ProxyTunnel-Windows-Client/${CURRENT_VER}`,
+          Accept: 'application/vnd.github+json',
+        },
+        signal: AbortSignal.timeout(5000),
       });
       if (ghRes.ok) {
         const data = (await ghRes.json()) as Record<string, any>;
-        const latestVersion = String(data.tag_name || '1.2.0').replace(/^v/, '');
-        const asset = Array.isArray(data.assets)
-          ? data.assets.find((a: any) => String(a.name).endsWith('.exe') || String(a.name).endsWith('.msi'))
-          : null;
+        const latestVersion = String(data.tag_name || CURRENT_VER).replace(/^v/i, '');
+        const assets = Array.isArray(data.assets) ? data.assets : [];
+        const asset =
+          assets.find((a: any) => String(a.name).endsWith('.exe')) ||
+          assets.find((a: any) => String(a.name).endsWith('.msi')) ||
+          null;
 
         res.json({
-          currentVersion: '1.2.0',
+          currentVersion: CURRENT_VER,
           latestVersion,
-          hasUpdate: latestVersion !== '1.2.0',
+          hasUpdate: isNewer(latestVersion, CURRENT_VER),
           releaseNotes: data.body || 'Обновление стабильности TUN-стека и sing-box 1.12.12.',
           downloadUrl: asset?.browser_download_url || `https://github.com/${repo}/releases/latest`,
           assetName: asset?.name || `ProxyTunnel_${latestVersion}_x64-setup.exe`,
@@ -301,19 +326,25 @@ async function startServer() {
         });
         return;
       }
+      if (ghRes.status === 404) {
+        res.status(404).json({
+          error: `Репозиторий ${repo} недоступен (404): сделайте репозиторий публичным в настройках GitHub и опубликуйте релиз`,
+        });
+        return;
+      }
     } catch {
-      // Fallback when GitHub repo is custom or rate-limited
+      // Network fallback in offline sandbox
     }
 
     res.json({
-      currentVersion: '1.2.0',
-      latestVersion: '1.2.0',
+      currentVersion: CURRENT_VER,
+      latestVersion: CURRENT_VER,
       hasUpdate: false,
       releaseNotes:
-        'Установлена актуальная сборка ProxyTunnel v1.2.0 (ядро sing-box 1.12.12 + драйвер Wintun 0.14.1).',
-      downloadUrl: `https://github.com/${repo}/releases/download/v1.2.0/ProxyTunnel_1.2.0_x64-setup.exe`,
-      assetName: 'ProxyTunnel_1.2.0_x64-setup.exe',
-      publishedAt: '2026-12-05T08:00:00Z',
+        `Установлена актуальная сборка ProxyTunnel v${CURRENT_VER} (ядро sing-box 1.12.12 + драйвер Wintun 0.14.1).`,
+      downloadUrl: `https://github.com/${repo}/releases/download/v${CURRENT_VER}/ProxyTunnel_${CURRENT_VER}_x64-setup.exe`,
+      assetName: `ProxyTunnel_${CURRENT_VER}_x64-setup.exe`,
+      publishedAt: new Date().toISOString(),
     });
   });
 

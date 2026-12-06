@@ -10,6 +10,7 @@ import {
   DnsProvider,
   GithubReleaseInfo,
   Language,
+  OFFICIAL_GITHUB_REPO,
   ProxyConfig,
   TunnelSettings,
 } from '../types';
@@ -17,9 +18,9 @@ import { getTranslation } from '../i18n';
 import {
   checkGithubUpdates,
   downloadAndInstallUpdate,
+  saveTextFile,
 } from '../utils/tauriBridge';
-
-export const SETTINGS_APP_VERSION = '1.2.0';
+import { InfoTooltip, Tooltip } from './Tooltip';
 
 interface SettingsViewProps {
   language: Language;
@@ -47,22 +48,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [installMessage, setInstallMessage] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
-  const handleExportJson = () => {
+  const handleExportJson = async () => {
     const payload = {
-      version: SETTINGS_APP_VERSION,
+      version: APP_VERSION,
       exportedAt: new Date().toISOString(),
       settings,
       proxies,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `proxytunnel-config-v${SETTINGS_APP_VERSION}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    await saveTextFile(
+      `proxytunnel-config-v${APP_VERSION}.json`,
+      JSON.stringify(payload, null, 2),
+      'JSON Files',
+      ['json']
+    );
   };
 
   const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -89,8 +87,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsCheckingUpdate(true);
     setUpdateError(null);
     setInstallMessage(null);
+    setReleaseInfo(null);
     try {
-      const info = await checkGithubUpdates(settings.githubRepo);
+      const info = await checkGithubUpdates(OFFICIAL_GITHUB_REPO);
       setReleaseInfo(info);
     } catch (err: any) {
       setUpdateError(err?.message || 'Ошибка при проверке релизов GitHub');
@@ -131,12 +130,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section className="p-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
-            <label
-              htmlFor="dns-provider-select"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
-            >
-              {t.settings.dnsProviderLabel}
-            </label>
+            <div className="flex items-center gap-1.5 mb-1">
+              <label
+                htmlFor="dns-provider-select"
+                className="text-xs font-medium text-slate-700 dark:text-slate-300"
+              >
+                {t.settings.dnsProviderLabel}
+              </label>
+              <InfoTooltip text={t.tooltips.dnsProvider} position="bottom" align="left" />
+            </div>
             <select
               id="dns-provider-select"
               value={settings.dnsProvider}
@@ -172,12 +174,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
 
           <div>
-            <label
-              htmlFor="mtu-input"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
-            >
-              {t.settings.mtuLabel}
-            </label>
+            <div className="flex items-center gap-1.5 mb-1">
+              <label
+                htmlFor="mtu-input"
+                className="text-xs font-medium text-slate-700 dark:text-slate-300"
+              >
+                {t.settings.mtuLabel}
+              </label>
+              <InfoTooltip text={t.tooltips.mtu} position="bottom" align="left" />
+            </div>
             <input
               id="mtu-input"
               type="number"
@@ -196,45 +201,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
-          <label className="flex items-center gap-3 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={settings.ipv6Block}
-              onChange={(e) => onUpdateSettings({ ipv6Block: e.target.checked })}
-              className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-            />
-            <span>{t.settings.ipv6BlockLabel}</span>
-          </label>
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-3 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.ipv6Block}
+                onChange={(e) => onUpdateSettings({ ipv6Block: e.target.checked })}
+                className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+              />
+              <span>{t.settings.ipv6BlockLabel}</span>
+            </label>
+            <InfoTooltip text={t.tooltips.ipv6Block} position="top" align="left" />
+          </div>
 
-          <label className="flex items-center gap-3 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={settings.quicBlock}
-              onChange={(e) => onUpdateSettings({ quicBlock: e.target.checked })}
-              className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-            />
-            <span>{t.settings.quicBlockLabel}</span>
-          </label>
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-3 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.quicBlock}
+                onChange={(e) => onUpdateSettings({ quicBlock: e.target.checked })}
+                className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+              />
+              <span>{t.settings.quicBlockLabel}</span>
+            </label>
+            <InfoTooltip text={t.tooltips.quicBlock} position="top" align="left" />
+          </div>
 
-          <label className="flex items-center gap-3 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={settings.killSwitch}
-              onChange={(e) => onUpdateSettings({ killSwitch: e.target.checked })}
-              className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-            />
-            <span>{t.settings.killSwitchLabel}</span>
-          </label>
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-3 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.killSwitch}
+                onChange={(e) => onUpdateSettings({ killSwitch: e.target.checked })}
+                className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+              />
+              <span>{t.settings.killSwitchLabel}</span>
+            </label>
+            <InfoTooltip text={t.tooltips.killSwitch} position="top" align="left" />
+          </div>
 
-          <label className="flex items-center gap-3 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={settings.closeToTray}
-              onChange={(e) => onUpdateSettings({ closeToTray: e.target.checked })}
-              className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-            />
-            <span>{t.settings.closeToTrayLabel}</span>
-          </label>
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-3 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.closeToTray}
+                onChange={(e) => onUpdateSettings({ closeToTray: e.target.checked })}
+                className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+              />
+              <span>{t.settings.closeToTrayLabel}</span>
+            </label>
+            <InfoTooltip text={t.tooltips.closeToTray} position="top" align="left" />
+          </div>
         </div>
       </section>
 
@@ -245,23 +262,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </h2>
 
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={handleExportJson}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{t.settings.exportJson}</span>
-          </button>
+          <Tooltip text={t.tooltips.exportJson} position="top" align="right">
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{t.settings.exportJson}</span>
+            </button>
+          </Tooltip>
 
-          <button
-            type="button"
-            onClick={() => importInputRef.current?.click()}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>{t.settings.importJson}</span>
-          </button>
+          <Tooltip text={t.tooltips.importJson} position="top" align="right">
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{t.settings.importJson}</span>
+            </button>
+          </Tooltip>
 
           <input
             ref={importInputRef}
@@ -273,41 +294,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      {/* GitHub Releases Auto-Updater */}
+      {/* Application Auto-Updater (Single Button, Official Repository) */}
       <section className="p-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="flex-1 min-w-60">
-            <label
-              htmlFor="github-repo-input"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
-            >
-              {t.settings.repoLabel}
-            </label>
-            <input
-              id="github-repo-input"
-              type="text"
-              value={settings.githubRepo}
-              onChange={(e) => onUpdateSettings({ githubRepo: e.target.value })}
-              placeholder="proxytunnel/proxytunnel-windows"
-              className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-            />
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {t.settings.updatesTitle}
+            </h2>
+            <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              v{APP_VERSION}
+            </span>
           </div>
 
-          <button
-            type="button"
-            onClick={handleCheckUpdates}
-            disabled={isCheckingUpdate}
-            className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap h-9.5"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
-            <span>
-              {isCheckingUpdate ? t.settings.checkingUpdates : t.settings.checkUpdatesBtn}
-            </span>
-          </button>
+          <Tooltip text={t.tooltips.checkUpdates} position="top" align="right">
+            <button
+              type="button"
+              onClick={handleCheckUpdates}
+              disabled={isCheckingUpdate}
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
+              <span>
+                {isCheckingUpdate ? t.settings.checkingUpdates : t.settings.checkUpdatesBtn}
+              </span>
+            </button>
+          </Tooltip>
         </div>
 
         {updateError && (
-          <div className="text-xs text-red-600 dark:text-red-400">{updateError}</div>
+          <div role="alert" className="text-xs text-red-600 dark:text-red-400">
+            {updateError}
+          </div>
         )}
 
         {installMessage && (

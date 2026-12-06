@@ -12,6 +12,7 @@ import {
   listRunningProcesses,
   pickExeFileNative,
 } from '../utils/tauriBridge';
+import { Tooltip } from './Tooltip';
 
 interface SplitTunnelViewProps {
   language: Language;
@@ -104,43 +105,47 @@ export const SplitTunnelView: React.FC<SplitTunnelViewProps> = ({
         </h2>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateSettings({ splitTunnelMode: 'blacklist' as SplitTunnelMode })
-            }
-            className={`p-4 rounded-lg border text-left transition-colors duration-150 ease-out space-y-1.5 ${
-              settings.splitTunnelMode === 'blacklist'
-                ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 dark:border-blue-500'
-                : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-            }`}
-          >
-            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {t.split.blacklistMode}
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              {t.split.blacklistDesc}
-            </p>
-          </button>
+          <Tooltip text={t.tooltips.blacklistMode} position="bottom" align="left" className="w-full">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({ splitTunnelMode: 'blacklist' as SplitTunnelMode })
+              }
+              className={`w-full p-4 rounded-lg border text-left transition-colors duration-150 ease-out space-y-1.5 ${
+                settings.splitTunnelMode === 'blacklist'
+                  ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 dark:border-blue-500'
+                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+              }`}
+            >
+              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {t.split.blacklistMode}
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                {t.split.blacklistDesc}
+              </p>
+            </button>
+          </Tooltip>
 
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateSettings({ splitTunnelMode: 'whitelist' as SplitTunnelMode })
-            }
-            className={`p-4 rounded-lg border text-left transition-colors duration-150 ease-out space-y-1.5 ${
-              settings.splitTunnelMode === 'whitelist'
-                ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 dark:border-blue-500'
-                : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-            }`}
-          >
-            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {t.split.whitelistMode}
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              {t.split.whitelistDesc}
-            </p>
-          </button>
+          <Tooltip text={t.tooltips.whitelistMode} position="bottom" align="right" className="w-full">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({ splitTunnelMode: 'whitelist' as SplitTunnelMode })
+              }
+              className={`w-full p-4 rounded-lg border text-left transition-colors duration-150 ease-out space-y-1.5 ${
+                settings.splitTunnelMode === 'whitelist'
+                  ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 dark:border-blue-500'
+                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+              }`}
+            >
+              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {t.split.whitelistMode}
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                {t.split.whitelistDesc}
+              </p>
+            </button>
+          </Tooltip>
         </div>
       </section>
 
@@ -172,23 +177,27 @@ export const SplitTunnelView: React.FC<SplitTunnelViewProps> = ({
             <span>{t.split.addBtn}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleOpenProcessPicker}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap h-9.5"
-          >
-            <Cpu className="w-3.5 h-3.5" />
-            <span>{t.split.pickRunning}</span>
-          </button>
+          <Tooltip text={t.tooltips.pickRunning} position="top" align="center">
+            <button
+              type="button"
+              onClick={handleOpenProcessPicker}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap h-9.5"
+            >
+              <Cpu className="w-3.5 h-3.5" />
+              <span>{t.split.pickRunning}</span>
+            </button>
+          </Tooltip>
 
-          <button
-            type="button"
-            onClick={handleBrowseExe}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap h-9.5"
-          >
-            <FolderOpen className="w-3.5 h-3.5" />
-            <span>{t.split.browseFile}</span>
-          </button>
+          <Tooltip text={t.tooltips.browseExe} position="top" align="right">
+            <button
+              type="button"
+              onClick={handleBrowseExe}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap h-9.5"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              <span>{t.split.browseFile}</span>
+            </button>
+          </Tooltip>
 
           <input
             ref={fileInputRef}

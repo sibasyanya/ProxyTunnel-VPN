@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
+  APP_VERSION,
   ExternalIpInfo,
   Language,
   LogEntry,
   NavTab,
+  OFFICIAL_GITHUB_REPO,
   ProxyConfig,
   ThemeMode,
   TrafficPoint,
@@ -69,7 +71,7 @@ const INITIAL_SETTINGS: TunnelSettings = {
   closeToTray: true,
   splitTunnelMode: 'blacklist',
   splitTunnelApps: ['steam.exe', 'Torrent.exe'],
-  githubRepo: 'proxytunnel/proxytunnel-windows',
+  githubRepo: OFFICIAL_GITHUB_REPO,
 };
 
 function createInitialTrafficHistory(): TrafficPoint[] {
@@ -149,8 +151,7 @@ export default function App() {
       id: 'init-1',
       time: new Date().toLocaleTimeString('ru-RU', { hour12: false }),
       level: 'info',
-      message:
-        'Ядро ProxyTunnel v1.2.0 инициализировано (sing-box v1.12.12 + Wintun 0.14.1)',
+      message: `Ядро ProxyTunnel v${APP_VERSION} инициализировано (sing-box v1.12.12 + Wintun 0.14.1)`,
     },
   ]);
 

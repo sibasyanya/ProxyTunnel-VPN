@@ -8,8 +8,10 @@ import {
   FileCode,
   ArrowDown,
   ArrowUp,
+  Download,
 } from 'lucide-react';
 import {
+  APP_VERSION,
   ExternalIpInfo,
   Language,
   LogEntry,
@@ -23,9 +25,11 @@ import { getTranslation } from '../i18n';
 import {
   buildSingboxConfigJson,
   formatBytes,
+  formatLogsForExport,
   formatSpeed,
 } from '../utils/singboxConfig';
-import { isTauriRuntime } from '../utils/tauriBridge';
+import { isTauriRuntime, saveTextFile } from '../utils/tauriBridge';
+import { Tooltip } from './Tooltip';
 
 interface DashboardViewProps {
   language: Language;
@@ -76,6 +80,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 }) => {
   const t = getTranslation(language);
   const [showConfigPreview, setShowConfigPreview] = useState(false);
+  const [logExportFeedback, setLogExportFeedback] = useState<string | null>(null);
 
   const activeProxy =
     proxies.find((p) => p.id === selectedProxyId) || proxies[0] || null;
@@ -134,6 +139,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const configJsonString = activeProxy
     ? JSON.stringify(buildSingboxConfigJson(activeProxy, settings), null, 2)
     : '{}';
+
+  const handleExportLogs = async () => {
+    const now = new Date();
+    const stamp = now
+      .toISOString()
+      .replace(/T/, '_')
+      .replace(/:/g, '-')
+      .slice(0, 19);
+    const filename = `proxytunnel-v${APP_VERSION}-log-${stamp}.log`;
+    const proxyLabel = activeProxy
+      ? `${activeProxy.name} (${activeProxy.protocol.toUpperCase()} ${activeProxy.host}:${activeProxy.port})`
+      : 'None';
+    const content = formatLogsForExport(logs, {
+      appVersion: APP_VERSION,
+      mode: settings.mode,
+      dns: dnsLabel,
+      proxyLabel,
+      exportedAt: now.toISOString(),
+    });
+    try {
+      const result = await saveTextFile(filename, content, 'Log Files', ['log', 'txt']);
+      if (result.saved) {
+        setLogExportFeedback(t.dashboard.logsExported);
+        setTimeout(() => setLogExportFeedback(null), 2500);
+      }
+    } catch {
+      // ignore cancelled or failed save
+    }
+  };
 
   return (
     <div className="p-6 space-y-6 overflow-y-auto h-full">
@@ -197,13 +231,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {t.dashboard.activeServer}
               </label>
               {activeProxy && (
-                <button
-                  type="button"
-                  onClick={onPingActiveProxy}
-                  className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
-                >
-                  {t.dashboard.pingNow}
-                </button>
+                <Tooltip text={t.tooltips.pingActiveProxy} position="top" align="right">
+                  <button
+                    type="button"
+                    onClick={onPingActiveProxy}
+                    className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                  >
+                    {t.dashboard.pingNow}
+                  </button>
+                </Tooltip>
               )}
             </div>
 
@@ -244,25 +280,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onConnectToggle}
-            disabled={isConnecting || !activeProxy}
-            className={`w-full py-3.5 px-5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors duration-150 ease-out whitespace-nowrap ${
-              isConnected
-                ? 'bg-red-600 hover:bg-red-700 text-white'
-                : 'bg-blue-600 hover:bg-blue-700 text-white'
-            } disabled:opacity-50`}
-          >
-            <Power className="w-4 h-4 shrink-0" />
-            <span>
-              {isConnecting
-                ? t.status.connecting
-                : isConnected
-                ? t.dashboard.disconnectBtn
-                : t.dashboard.connectBtn}
-            </span>
-          </button>
+          <Tooltip text={t.tooltips.connectBtn} position="top" align="center" className="w-full">
+            <button
+              type="button"
+              onClick={onConnectToggle}
+              disabled={isConnecting || !activeProxy}
+              className={`w-full py-3.5 px-5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors duration-150 ease-out whitespace-nowrap ${
+                isConnected
+                  ? 'bg-red-600 hover:bg-red-700 text-white'
+                  : 'bg-blue-600 hover:bg-blue-700 text-white'
+              } disabled:opacity-50`}
+            >
+              <Power className="w-4 h-4 shrink-0" />
+              <span>
+                {isConnecting
+                  ? t.status.connecting
+                  : isConnected
+                  ? t.dashboard.disconnectBtn
+                  : t.dashboard.connectBtn}
+              </span>
+            </button>
+          </Tooltip>
         </section>
 
         {/* Right: Tunneling Mode Selector (TUN Layer 3 vs System Proxy) */}
@@ -286,52 +324,56 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => onChangeMode('tun')}
-              disabled={isConnected || isConnecting}
-              className={`p-4 rounded-lg border text-left transition-colors duration-150 ease-out flex flex-col justify-between gap-2 ${
-                settings.mode === 'tun'
-                  ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 dark:border-blue-500'
-                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-              } disabled:opacity-60`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                  {t.dashboard.tunMode}
-                </span>
-                <span className="text-xs font-mono text-blue-600 dark:text-blue-400 whitespace-nowrap shrink-0">
-                  sing-box + Wintun
-                </span>
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                {t.dashboard.tunDesc}
-              </p>
-            </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
+            <Tooltip text={t.tooltips.tunMode} position="bottom" align="left" className="w-full h-full">
+              <button
+                type="button"
+                onClick={() => onChangeMode('tun')}
+                disabled={isConnected || isConnecting}
+                className={`w-full h-full p-4 rounded-lg border text-left transition-colors duration-150 ease-out flex flex-col justify-between gap-2 ${
+                  settings.mode === 'tun'
+                    ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 dark:border-blue-500'
+                    : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                } disabled:opacity-60`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                    {t.dashboard.tunMode}
+                  </span>
+                  <span className="text-[11px] font-mono text-blue-600 dark:text-blue-400 whitespace-nowrap shrink-0">
+                    sing-box + Wintun
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  {t.dashboard.tunDesc}
+                </p>
+              </button>
+            </Tooltip>
 
-            <button
-              type="button"
-              onClick={() => onChangeMode('system_proxy')}
-              disabled={isConnected || isConnecting}
-              className={`p-4 rounded-lg border text-left transition-colors duration-150 ease-out flex flex-col justify-between gap-2 ${
-                settings.mode === 'system_proxy'
-                  ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 dark:border-blue-500'
-                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-              } disabled:opacity-60`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {t.dashboard.sysProxyMode}
-                </span>
-                <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                  127.0.0.1:10800
-                </span>
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                {t.dashboard.sysProxyDesc}
-              </p>
-            </button>
+            <Tooltip text={t.tooltips.sysProxyMode} position="bottom" align="right" className="w-full h-full">
+              <button
+                type="button"
+                onClick={() => onChangeMode('system_proxy')}
+                disabled={isConnected || isConnecting}
+                className={`w-full h-full p-4 rounded-lg border text-left transition-colors duration-150 ease-out flex flex-col justify-between gap-2 ${
+                  settings.mode === 'system_proxy'
+                    ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 dark:border-blue-500'
+                    : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                } disabled:opacity-60`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {t.dashboard.sysProxyMode}
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    127.0.0.1:10800
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  {t.dashboard.sysProxyDesc}
+                </p>
+              </button>
+            </Tooltip>
           </div>
         </section>
       </div>
@@ -371,14 +413,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div>
               <div className="text-slate-500 dark:text-slate-400 flex items-center justify-between">
                 <span>{t.dashboard.externalIp}</span>
-                <button
-                  type="button"
-                  onClick={onRefreshIp}
-                  aria-label={t.dashboard.refreshIp}
-                  className="text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
-                >
-                  <RefreshCw className={`w-3 h-3 ${isRefreshingIp ? 'animate-spin' : ''}`} />
-                </button>
+                <Tooltip text={t.tooltips.refreshIp} position="top" align="right">
+                  <button
+                    type="button"
+                    onClick={onRefreshIp}
+                    aria-label={t.dashboard.refreshIp}
+                    className="text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isRefreshingIp ? 'animate-spin' : ''}`} />
+                  </button>
+                </Tooltip>
               </div>
               <div className="mt-0.5 font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
                 {externalIp.ip}
@@ -487,45 +531,68 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* Live Kernel Event Log & sing-box v1.12+ Config Inspector */}
-      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <Terminal className="w-4 h-4 text-slate-500 shrink-0" />
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {t.dashboard.logsTitle}
             </h2>
+            {logExportFeedback && (
+              <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+                {logExportFeedback}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowConfigPreview((prev) => !prev)}
-              className="px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <FileCode className="w-3.5 h-3.5" />
-              <span>
-                {showConfigPreview
-                  ? t.dashboard.hideConfig
-                  : t.dashboard.previewConfig}
-              </span>
-            </button>
+            <Tooltip text={t.tooltips.previewConfig} position="top" align="right">
+              <button
+                type="button"
+                onClick={() => setShowConfigPreview((prev) => !prev)}
+                className="px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <FileCode className="w-3.5 h-3.5" />
+                <span>
+                  {showConfigPreview
+                    ? t.dashboard.hideConfig
+                    : t.dashboard.previewConfig}
+                </span>
+              </button>
+            </Tooltip>
 
-            <button
-              type="button"
-              onClick={onClearLogs}
-              className="px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out whitespace-nowrap"
-            >
-              {t.dashboard.clearLogs}
-            </button>
+            <Tooltip text={t.tooltips.exportLogs} position="top" align="right">
+              <button
+                type="button"
+                onClick={handleExportLogs}
+                className="px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{t.dashboard.exportLogs}</span>
+              </button>
+            </Tooltip>
+
+            <Tooltip text={t.tooltips.clearLogs} position="top" align="right">
+              <button
+                type="button"
+                onClick={onClearLogs}
+                className="px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 ease-out whitespace-nowrap"
+              >
+                {t.dashboard.clearLogs}
+              </button>
+            </Tooltip>
           </div>
         </div>
 
         {showConfigPreview ? (
-          <pre className="p-4 text-xs font-mono bg-slate-950 text-slate-200 overflow-x-auto max-h-56 leading-relaxed">
+          <pre className="p-4 text-xs font-mono bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 overflow-x-auto max-h-56 leading-relaxed rounded-b-lg">
             {configJsonString}
           </pre>
         ) : (
-          <div className="p-4 bg-slate-950 text-slate-200 font-mono text-xs space-y-1.5 max-h-48 overflow-y-auto">
+          <div
+            data-testid="event-log-panel"
+            className="p-4 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 font-mono text-xs space-y-1.5 max-h-48 overflow-y-auto rounded-b-lg"
+          >
             {logs.length === 0 ? (
               <div className="text-slate-500">—</div>
             ) : (
@@ -537,10 +604,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <span
                     className={
                       entry.level === 'error'
-                        ? 'text-red-400'
+                        ? 'text-red-600 dark:text-red-400'
                         : entry.level === 'warn'
-                        ? 'text-amber-400'
-                        : 'text-slate-200'
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-slate-800 dark:text-slate-200'
                     }
                   >
                     {entry.message}
