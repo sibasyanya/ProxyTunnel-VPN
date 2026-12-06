@@ -153,13 +153,23 @@ fn get_appdata_dir() -> PathBuf {
     }
 }
 
+fn strip_unc_prefix(path: PathBuf) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        path
+    }
+}
+
 fn resolve_resource_file(app: &AppHandle, filename: &str) -> PathBuf {
     if let Some(res_dir) = app.path_resolver().resource_dir() {
-        let candidate = res_dir.join("resources").join(filename);
+        let clean_res_dir = strip_unc_prefix(res_dir);
+        let candidate = clean_res_dir.join("resources").join(filename);
         if candidate.exists() {
             return candidate;
         }
-        let direct = res_dir.join(filename);
+        let direct = clean_res_dir.join(filename);
         if direct.exists() {
             return direct;
         }

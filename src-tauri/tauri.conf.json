@@ -49,8 +49,8 @@
     },
     "bundle": {
       "active": true,
-      "category": "Network",
-      "copyright": "Copyright © 2026 ProxyTunnel",
+      "category": "Utility",
+      "copyright": "Copyright (c) 2026 ProxyTunnel",
       "deb": {
         "depends": []
       },
@@ -59,11 +59,10 @@
         "icons/32x32.png",
         "icons/128x128.png",
         "icons/128x128@2x.png",
-        "icons/icon.icns",
         "icons/icon.ico"
       ],
       "identifier": "com.proxytunnel.client",
-      "longDescription": "ProxyTunnel — Десктопный VPN-клиент для Windows 10/11 (x64) с поддержкой TUN (sing-box + Wintun) и системного прокси.",
+      "longDescription": "ProxyTunnel VPN Client for Windows 10/11 (x64) with sing-box TUN adapter and System Proxy bridge.",
       "macOS": {
         "entitlements": null,
         "exceptionDomain": "",

@@ -1,7 +1,7 @@
 [package]
 name = "proxytunnel"
 version = "1.2.0"
-description = "ProxyTunnel — Десктопный VPN-клиент для Windows 10/11 (TUN sing-box + System Proxy)"
+description = "ProxyTunnel VPN Client for Windows 10/11 (sing-box TUN and System Proxy)"
 authors = ["ProxyTunnel Team"]
 license = "MIT"
 repository = "https://github.com/proxytunnel/proxytunnel-windows"

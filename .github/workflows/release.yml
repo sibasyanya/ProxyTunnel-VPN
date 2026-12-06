@@ -22,7 +22,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Setup Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -34,72 +34,88 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
-      - name: Install frontend dependencies (with legacy-peer-deps safeguard)
+      - name: Install frontend dependencies
         run: npm install --legacy-peer-deps --no-audit --no-fund
 
-      - name: Verify Tauri icons exist (auto-generate if skipped during sync)
+      - name: Ensure valid Windows BMP ICO and PNG icons exist
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          if (-not (Test-Path "src-tauri\icons\icon.ico")) {
-            Write-Host "Generating missing Tauri icons..."
-            node -e '
-            const fs = require("fs");
-            const path = require("path");
-            const zlib = require("zlib");
-            const iconsDir = path.join(process.cwd(), "src-tauri", "icons");
-            fs.mkdirSync(iconsDir, { recursive: true });
-            const crcTable = new Uint32Array(256);
-            for (let n = 0; n < 256; n++) {
-              let c = n;
-              for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-              crcTable[n] = c >>> 0;
-            }
-            function crc32(buf) {
-              let c = -1;
-              for (let i = 0; i < buf.length; i++) c = (c >>> 8) ^ crcTable[(c ^ buf[i]) & 0xff];
-              return (c ^ -1) >>> 0;
-            }
-            function makeChunk(type, data) {
-              const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
-              const typeBuf = Buffer.from(type, "ascii");
-              const crcBuf = Buffer.alloc(4); crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
-              return Buffer.concat([len, typeBuf, data, crcBuf]);
-            }
-            function createPng(size) {
-              const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-              const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(size, 0); ihdr.writeUInt32BE(size, 4);
-              ihdr[8] = 8; ihdr[9] = 6;
-              const rowLen = size * 4 + 1;
-              const raw = Buffer.alloc(rowLen * size);
-              for (let y = 0; y < size; y++) {
-                const rowStart = y * rowLen;
-                for (let x = 0; x < size; x++) {
-                  const p = rowStart + 1 + x * 4;
-                  const cx = Math.abs(x - size / 2) / (size / 2);
-                  const cy = Math.abs(y - size / 2) / (size / 2);
-                  if (cx > 0.88 || cy > 0.88) { raw[p] = 0; raw[p+1] = 0; raw[p+2] = 0; raw[p+3] = 0; }
-                  else if (cx < 0.35 && cy < 0.35) { raw[p] = 255; raw[p+1] = 255; raw[p+2] = 255; raw[p+3] = 255; }
-                  else { raw[p] = 37; raw[p+1] = 99; raw[p+2] = 235; raw[p+3] = 255; }
-                }
-              }
-              return Buffer.concat([sig, makeChunk("IHDR", ihdr), makeChunk("IDAT", zlib.deflateSync(raw)), makeChunk("IEND", Buffer.alloc(0))]);
-            }
-            function createIco(png32) {
-              const header = Buffer.alloc(6); header.writeUInt16LE(1, 2); header.writeUInt16LE(1, 4);
-              const dir = Buffer.alloc(16); dir[0] = 32; dir[1] = 32; dir.writeUInt16LE(1, 4); dir.writeUInt16LE(32, 6);
-              dir.writeUInt32LE(png32.length, 8); dir.writeUInt32LE(22, 12);
-              return Buffer.concat([header, dir, png32]);
-            }
-            const png32 = createPng(32); const png128 = createPng(128); const png256 = createPng(256);
-            fs.writeFileSync(path.join(iconsDir, "32x32.png"), png32);
-            fs.writeFileSync(path.join(iconsDir, "128x128.png"), png128);
-            fs.writeFileSync(path.join(iconsDir, "128x128@2x.png"), png256);
-            fs.writeFileSync(path.join(iconsDir, "icon.png"), png256);
-            fs.writeFileSync(path.join(iconsDir, "icon.ico"), createIco(png32));
-            fs.writeFileSync(path.join(iconsDir, "icon.icns"), png256);
-            '
+          node -e '
+          const fs = require("fs");
+          const path = require("path");
+          const zlib = require("zlib");
+          const iconsDir = path.join(process.cwd(), "src-tauri", "icons");
+          fs.mkdirSync(iconsDir, { recursive: true });
+          const crcTable = new Uint32Array(256);
+          for (let n = 0; n < 256; n++) {
+            let c = n;
+            for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+            crcTable[n] = c >>> 0;
           }
+          function crc32(buf) {
+            let c = -1;
+            for (let i = 0; i < buf.length; i++) c = (c >>> 8) ^ crcTable[(c ^ buf[i]) & 0xff];
+            return (c ^ -1) >>> 0;
+          }
+          function makeChunk(type, data) {
+            const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+            const typeBuf = Buffer.from(type, "ascii");
+            const crcBuf = Buffer.alloc(4); crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+            return Buffer.concat([len, typeBuf, data, crcBuf]);
+          }
+          function getPixel(x, y, size) {
+            const cx = Math.abs(x - size / 2) / (size / 2);
+            const cy = Math.abs(y - size / 2) / (size / 2);
+            if (cx > 0.88 || cy > 0.88) return [0, 0, 0, 0];
+            if (cx < 0.35 && cy < 0.35) return [255, 255, 255, 255];
+            return [37, 99, 235, 255];
+          }
+          function createPng(size) {
+            const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+            const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(size, 0); ihdr.writeUInt32BE(size, 4);
+            ihdr[8] = 8; ihdr[9] = 6;
+            const rowLen = size * 4 + 1;
+            const raw = Buffer.alloc(rowLen * size);
+            for (let y = 0; y < size; y++) {
+              const rowStart = y * rowLen;
+              for (let x = 0; x < size; x++) {
+                const [r, g, b, a] = getPixel(x, y, size);
+                const p = rowStart + 1 + x * 4;
+                raw[p] = r; raw[p+1] = g; raw[p+2] = b; raw[p+3] = a;
+              }
+            }
+            return Buffer.concat([sig, makeChunk("IHDR", ihdr), makeChunk("IDAT", zlib.deflateSync(raw)), makeChunk("IEND", Buffer.alloc(0))]);
+          }
+          function createBmpIco(size) {
+            const header = Buffer.alloc(6); header.writeUInt16LE(1, 2); header.writeUInt16LE(1, 4);
+            const xorSize = size * size * 4;
+            const andSize = Math.ceil(size / 32) * 4 * size;
+            const dibSize = 40 + xorSize + andSize;
+            const dir = Buffer.alloc(16);
+            dir[0] = size === 256 ? 0 : size; dir[1] = size === 256 ? 0 : size;
+            dir.writeUInt16LE(1, 4); dir.writeUInt16LE(32, 6);
+            dir.writeUInt32LE(dibSize, 8); dir.writeUInt32LE(22, 12);
+            const bih = Buffer.alloc(40);
+            bih.writeUInt32LE(40, 0); bih.writeInt32LE(size, 4); bih.writeInt32LE(size * 2, 8);
+            bih.writeUInt16LE(1, 12); bih.writeUInt16LE(32, 14); bih.writeUInt32LE(xorSize + andSize, 20);
+            const xorBuf = Buffer.alloc(xorSize);
+            for (let y = 0; y < size; y++) {
+              const srcY = size - 1 - y;
+              for (let x = 0; x < size; x++) {
+                const [r, g, b, a] = getPixel(x, srcY, size);
+                const p = (y * size + x) * 4;
+                xorBuf[p] = b; xorBuf[p+1] = g; xorBuf[p+2] = r; xorBuf[p+3] = a;
+              }
+            }
+            return Buffer.concat([header, dir, bih, xorBuf, Buffer.alloc(andSize, 0)]);
+          }
+          fs.writeFileSync(path.join(iconsDir, "32x32.png"), createPng(32));
+          fs.writeFileSync(path.join(iconsDir, "128x128.png"), createPng(128));
+          fs.writeFileSync(path.join(iconsDir, "128x128@2x.png"), createPng(256));
+          fs.writeFileSync(path.join(iconsDir, "icon.png"), createPng(256));
+          fs.writeFileSync(path.join(iconsDir, "icon.ico"), createBmpIco(64));
+          '
 
       - name: Download sing-box 1.12.12 and Wintun 0.14.1 into src-tauri/resources
         shell: pwsh
@@ -143,6 +159,16 @@ jobs:
           Write-Host "Verified resources contents:"
           Get-ChildItem -Path $resDir
 
+      - name: Clean existing release for same version (prevents duplicate asset 422 error)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          $tag = "v$version"
+          gh release delete "$tag" --yes --cleanup-tag 2>$null
+          exit 0
+
       - name: Build and publish Tauri Windows installers (.exe NSIS & .msi)
         uses: tauri-apps/tauri-action@v0
         env:
@@ -150,7 +176,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: 'ProxyTunnel v__VERSION__'
-          releaseBody: 'Автоматическая сборка ProxyTunnel для Windows 10/11 (x64) со встроенным ядром sing-box v1.12.12 и драйвером Wintun 0.14.1.'
+          releaseBody: 'ProxyTunnel v__VERSION__ for Windows 10/11 (x64) with sing-box v1.12.12 and Wintun 0.14.1.'
           releaseDraft: false
           prerelease: false
 
